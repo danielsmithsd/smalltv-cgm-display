@@ -16,6 +16,8 @@
 // 4 crash-reboots in a row. It runs no glucose code at all.
 
 #include <Arduino.h>
+#include <vector>
+#include <algorithm>
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266HTTPClient.h>
@@ -37,7 +39,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.4.0"
+#define FW_VERSION "3.4.1"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -793,6 +795,18 @@ details[open]>summary{margin-bottom:10px}
 .foot{color:var(--mut);font-size:12px;margin-top:12px;line-height:1.7}
 .foot a{color:var(--acc);text-decoration:none}
 .err{color:var(--low);font-size:13px;margin-top:6px}
+.nets{display:flex;flex-direction:column;gap:6px;margin-bottom:6px}
+.net{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:12px!important;font-size:15px!important}
+.net b{flex:1;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.net.sel{border-color:var(--acc);background:rgba(79,157,255,.12)}
+.net .lk{font-size:12px;opacity:.7}
+.sig{display:inline-flex;align-items:flex-end;gap:2px;height:14px}
+.sig i{width:4px;background:#3a414c;border-radius:1px}.sig i.on{background:var(--fg)}
+.sig i:nth-child(1){height:4px}.sig i:nth-child(2){height:7px}.sig i:nth-child(3){height:10px}.sig i:nth-child(4){height:14px}
+.pw{display:flex;gap:8px;align-items:center}.pw input{flex:1}
+.pw label{display:flex!important;gap:5px;align-items:center;margin:0!important;white-space:nowrap}
+.note{color:var(--mut);font-size:13px}
+.steps{margin:8px 0 0;padding-left:20px}.steps li{margin:6px 0}
 )CSS";
 
 const char PAGE_HEAD[] PROGMEM =
@@ -1153,23 +1167,64 @@ void runPortal() {
   WiFi.softAP("CGM-Setup");
   DNSServer dns;
   dns.start(53, "*", WiFi.softAPIP());
-  int n = WiFi.scanNetworks();
-  String opts;
-  for (int i = 0; i < n && i < 15; i++) opts += "<option value='" + esc(WiFi.SSID(i)) + "'>";
+  static String nets;
+  auto scan = []() {
+    // Strongest entry per name, strongest first, hidden networks skipped.
+    int n = WiFi.scanNetworks();
+    struct Net { String ssid; int rssi; bool open; };
+    std::vector<Net> v;
+    for (int i = 0; i < n; i++) {
+      String id = WiFi.SSID(i);
+      if (id.isEmpty()) continue;
+      bool dup = false;
+      for (auto &e : v) if (e.ssid == id) { dup = true; if (WiFi.RSSI(i) > e.rssi) e.rssi = WiFi.RSSI(i); }
+      if (!dup) v.push_back({id, WiFi.RSSI(i), WiFi.encryptionType(i) == ENC_TYPE_NONE});
+    }
+    WiFi.scanDelete();
+    std::sort(v.begin(), v.end(), [](const Net &a, const Net &b) { return a.rssi > b.rssi; });
+    nets = "";
+    for (size_t i = 0; i < v.size() && i < 12; i++) {
+      int bars = v[i].rssi >= -55 ? 4 : v[i].rssi >= -67 ? 3 : v[i].rssi >= -78 ? 2 : 1;
+      nets += "<button type=button class=net data-s='" + esc(v[i].ssid) + "' data-o=" + (v[i].open ? "1" : "0") +
+              "><b>" + esc(v[i].ssid) + "</b>" + (v[i].open ? "" : "<span class=lk>&#128274;</span>") + "<span class=sig>";
+      for (int b = 1; b <= 4; b++) nets += b <= bars ? "<i class=on></i>" : "<i></i>";
+      nets += "</span></button>";
+    }
+    if (nets.isEmpty()) nets = "<p class=note>No networks found. Type the name below.</p>";
+  };
+  scan();
   setupCommonRoutes("portal");
-  server.on("/", [opts]() {
-    server.send(200, "text/html; charset=utf-8", String(FPSTR(PAGE_HEAD)) +
-      "<h1>CGM Display <small>WiFi setup</small></h1><div class=card><h2>Join your WiFi</h2>"
-      "<form method=post action=/wifi class=stack><label>Network (2.4 GHz only)</label><input type=text name=s list=l>"
-      "<datalist id=l>" + opts + "</datalist><label>Password</label><input name=p type=password>"
-      "<p><button class=primary>Connect</button></p></form></div>"
-      "<div class=card><a class=btn href=/update>Firmware update</a></div></main>");
+  server.on("/", [scan]() {
+    if (server.hasArg("rescan")) scan();
+    String h = String(FPSTR(PAGE_HEAD)) +
+      "<h1>CGM Display <small>WiFi setup</small></h1><div class=card><h2>Choose your WiFi</h2>"
+      "<div class=nets>" + nets + "</div><a class=btn href='/?rescan=1'>Scan again</a></div>"
+      "<form method=post action=/wifi class=card><div class=stack>"
+      "<label>Network name</label><input type=text name=s id=s autocapitalize=off autocorrect=off required>"
+      "<label>Password</label><div class=pw><input type=password name=p id=p autocomplete=off>"
+      "<label><input type=checkbox id=sh>Show</label></div>"
+      "<p class=note id=pn>Only 2.4 GHz networks work. 5 GHz-only networks won't show up.</p>"
+      "<p><button class=primary>Connect</button></p></div></form>"
+      "<div class=card><a class=btn href=/update>Firmware update</a></div></main>"
+      "<script>const s=document.getElementById('s'),p=document.getElementById('p'),pn=document.getElementById('pn');"
+      "document.querySelectorAll('.net').forEach(b=>b.onclick=()=>{document.querySelectorAll('.net').forEach(x=>x.classList.remove('sel'));"
+      "b.classList.add('sel');s.value=b.dataset.s;const o=b.dataset.o=='1';p.value='';p.disabled=o;"
+      "pn.textContent=o?'Open network: no password needed.':'Enter the password for this network.';if(!o)p.focus();});"
+      "document.getElementById('sh').onchange=e=>p.type=e.target.checked?'text':'password';</script>";
+    server.send(200, "text/html; charset=utf-8", h);
   });
   server.on("/wifi", HTTP_POST, []() {
     String ssid = server.arg("s"), pw = server.arg("p");
     cfg.wssid = ssid; cfg.wpass = pw;
     saveCfg();
-    server.send(200, "text/html", "Saved. The display will try to join now - watch its screen.");
+    if (ssid.isEmpty()) { server.sendHeader("Location", "/"); server.send(303); return; }
+    server.send(200, "text/html; charset=utf-8", String(FPSTR(PAGE_HEAD)) +
+      "<h1>CGM Display <small>WiFi setup</small></h1><div class=card><h2>Joining " + esc(ssid) + "</h2>"
+      "<p>The display is connecting now. Watch its screen.</p><ol class=steps>"
+      "<li>If it shows <b>Connected!</b> and an address, switch your phone back to <b>" + esc(ssid) + "</b>.</li>"
+      "<li>Open <b>http://cgm-display.local</b> (or the address on the screen) and add your LibreLinkUp account.</li>"
+      "<li>If it shows <b>WiFi failed</b>, it restarts setup. Join <b>CGM-Setup</b> again and check the password.</li>"
+      "</ol></div></main>");
     delay(500);
     splash("Joining WiFi...", ssid);
     WiFi.begin(ssid.c_str(), pw.c_str());
