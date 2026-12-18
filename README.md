@@ -1,149 +1,265 @@
-# smalltv-cgm-display
+<p align="center">
+  <img src="docs/images/hero.png" alt="Three SmallTV-Ultra displays showing glucose readings, next to the phone settings page" width="100%">
+</p>
 
-Firmware that turns a **GeekMagic SmallTV-Ultra** (ESP8266, 240×240 screen) into a
-bedside/desk display for a **FreeStyle Libre** continuous glucose monitor. It reads the
-latest value from **LibreLinkUp** over WiFi and shows it large, with a trend arrow, the
-change over the last ~5 minutes, and how old the reading is.
+<h1 align="center">smalltv-cgm-display</h1>
 
-> **Not a medical device.** This is a hobby project using an unofficial API that can
-> change or stop working at any time. Do not rely on it for treatment decisions, and do
-> not use it in place of the alarms in your Libre app. Not affiliated with Abbott or
-> GeekMagic.
+<p align="center">
+  <b>Your FreeStyle Libre glucose, big and color-coded, on a tiny desk display.</b><br>
+  Firmware for the GeekMagic SmallTV-Ultra (ESP8266, 240×240). It reads LibreLinkUp over WiFi.
+</p>
+
+<p align="center">
+  <a href="../../releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/danielsmithsd/smalltv-cgm-display?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue?style=flat-square"></a>
+  <img alt="ESP8266" src="https://img.shields.io/badge/ESP8266-Arduino%203.1.2-00979D?style=flat-square">
+  <img alt="Updates over WiFi" src="https://img.shields.io/badge/updates-over%20WiFi-success?style=flat-square">
+</p>
+
+> [!WARNING]
+> **This is not a medical device.** It is a hobby project that uses an unofficial API,
+> which can change or stop working at any time. Do not base treatment decisions on it,
+> and do not use it instead of the alarms in your Libre app. This project is not
+> affiliated with Abbott or GeekMagic.
+
+---
+
+## What it looks like
+
+All of the images below show made-up demo data. The screen images come from the
+firmware's own drawing code, rendered on a computer
+([`tools/screen-render`](tools/screen-render)). The web pages are the device's real
+HTML and CSS, captured at phone size.
+
+| In range | Rising fast, above high | Urgent low |
+|:---:|:---:|:---:|
+| <img src="docs/images/screen-in-range.png" width="240" alt="112 mg/dL, steady, +2"> | <img src="docs/images/screen-rising.png" width="240" alt="196 mg/dL, rising quickly, +18, yellow frame"> | <img src="docs/images/screen-urgent-low.png" width="240" alt="52 mg/dL, falling quickly, -9, red frame, URGENT LOW"> |
+| Green number, trend arrow and the change over about 5 minutes. | A flashing frame in the range color. | Red frame, and the backlight flashes. |
+
+| mmol/L | No recent data | WiFi setup |
+|:---:|:---:|:---:|
+| <img src="docs/images/screen-mmol.png" width="240" alt="6.4 mmol/L, rising, +0.3"> | <img src="docs/images/screen-stale.png" width="240" alt="Grey 143, 23 min ago - STALE"> | <img src="docs/images/screen-setup.png" width="240" alt="Setup screen: join CGM-Setup"> |
+| Pick mg/dL or mmol/L on the settings page. | After 15 minutes with no reading the number turns grey and the screen says **STALE**. | On first boot, the screen tells you what to do next. |
+
+### The settings page
+
+Open `http://cgm-display.local` on any phone or computer on your WiFi. The reading
+at the top updates live.
+
+<p align="center">
+  <img src="docs/images/ui-phone.png" width="300" alt="Settings page on a phone: live reading, snooze buttons, units and ranges, alert toggles">
+  &nbsp;&nbsp;
+  <img src="docs/images/ui-alert.png" width="300" alt="Settings page during an urgent low, snoozed for 12 minutes">
+</p>
+
+<details>
+<summary><b>See the whole page</b> (screen, account, advanced and device sections)</summary>
+<p align="center"><img src="docs/images/ui-settings.png" width="360" alt="The full settings page"></p>
+</details>
+
+<details>
+<summary><b>WiFi setup and recovery pages</b></summary>
+<p align="center">
+  <img src="docs/images/ui-wifi-setup.png" width="300" alt="WiFi setup page">
+  &nbsp;&nbsp;
+  <img src="docs/images/ui-recovery.png" width="300" alt="Recovery mode page">
+</p>
+</details>
+
+---
 
 ## Features
 
-- Big color-coded reading (urgent low / low / in range / high / very high), trend arrow
-  from LibreLinkUp, change over ~5 minutes, minutes since the reading, clock.
-- mg/dL or mmol/L.
-- On-screen alerts: flashing frame for low, high and stale data; urgent low also flashes
-  the backlight. Steadier at night. Snooze from the web page (urgent low max 15 min).
-- Day/night brightness (1–100%) with configurable night hours.
-- Settings web page at `http://cgm-display.local` (or the device's IP), dark theme,
-  works on a phone, live-updating reading.
-- JSON endpoint for Home Assistant or scripts: `/api/glucose`. Diagnostics: `/info`.
-- **Can always be updated over WiFi**, in every mode (normal, WiFi setup, recovery).
-- **Recovery mode** without opening the case: power-cycle it 3 times quickly, or let it
-  crash 4 times in a row, and it starts a bare WiFi network that only offers firmware
-  update.
-- Restarts itself if it can't get a reading for 30 minutes (keeping the last value on
-  screen, marked stale), and if WiFi is gone for 10 minutes.
+**On the screen**
+- A big reading in color: urgent low, low, in range, high and very high
+- The trend arrow from LibreLinkUp, plus how much the reading changed in about 5 minutes
+- How old the reading is, and a clock
+- mg/dL or mmol/L
+- Separate day and night brightness, each 1–100%, with night hours you choose. The lowest setting is 1%, so the screen never turns off by accident.
+
+**Alerts**
+- Low, high and no-data alerts flash a frame around the screen. Urgent low also flashes the backlight.
+- At night, the frame stays steady instead of flashing. You choose whether urgent low still flashes at night.
+- Snooze for 15 min, 30 min, 1 hr or 2 hr from the web page. An urgent low snooze ends after 15 minutes at most.
+
+**Built so you don't brick it**
+- **Always updatable over WiFi**, in every mode: normal, WiFi setup and recovery
+- **Recovery mode** without opening the case: power-cycle it 3 times quickly. It also starts by itself after 4 crashes in a row.
+- An upload that is too large, cut off or corrupted is rejected, and the current firmware keeps running
+- Checking for new readings pauses while an upload is in progress
+- If no reading arrives for 30 minutes, or WiFi is down for 10 minutes, it restarts itself. The last value stays on screen, marked stale.
+
+**For tinkerers**
+- `http://cgm-display.local`, found on your network by name (mDNS)
+- A JSON API at `/api/glucose` for Home Assistant, scripts or a status bar
+- Diagnostics at `/info`
+- One command to build, upload and confirm the update: `./build.sh --upload cgm-display.local`
+
+---
 
 ## Hardware
 
-GeekMagic **SmallTV-Ultra** only (ESP8266 / ESP-12F module, ST7789 240×240 display).
-Not the ESP32-based "Pro". The USB-C port is **power only**: there is no USB data
-connection.
+You need a **GeekMagic SmallTV-Ultra**, the model with an ESP8266 / ESP-12F module and
+an ST7789 240×240 screen. The ESP32-based "Pro" model won't work.
 
-## You need
+> [!NOTE]
+> The USB-C port only supplies power; there is no USB data connection. Updates go over
+> WiFi. A serial cable is needed only as a last resort (see below).
 
-A **LibreLinkUp follower account** (a second email address). In the LibreLink app:
-*Connected apps → LibreLinkUp → add a connection*, accept the invite in the LibreLinkUp
-app, and set a password. The display logs in with that follower account.
+## Before you start: a LibreLinkUp follower account
 
-## Installing
+The display signs in as a **follower** (a second email address), never as your main
+LibreLink account.
 
-### From the stock GeekMagic firmware (over WiFi)
+1. In the **LibreLink** app, go to *Connected apps → LibreLinkUp* and add a connection.
+2. Accept the invitation in the **LibreLinkUp** app and set a password.
+3. The display uses that email and password.
 
-1. Download `smalltv-cgm-display-<version>.bin` from
-   [Releases](../../releases).
-2. Open the stock web page at the IP shown on the device, find the firmware update
-   section, and upload the `.bin`. Keep the stock `.bin` from
-   [GeekMagicClock/smalltv-ultra](https://github.com/GeekMagicClock/smalltv-ultra) if you
-   want to go back.
+---
 
-Untested caveat: current builds are about 540 KB. If the stock updater says there is not
-enough space, use the serial method below.
+## Install
 
-### Over serial (always works)
+### Option A: from the stock GeekMagic firmware, over WiFi
 
-Because USB is power only, serial flashing means opening the case and wiring to the
-ESP-12F module's edge pads with any **3.3 V** USB-to-serial adapter. (An ESP8266
-NodeMCU/Wemos dev board works too: tie its RST to GND and use its TX/RX pins
-straight-through, TX→TX and RX→RX.)
+1. Download `smalltv-cgm-display-<version>.bin` from [Releases](../../releases/latest).
+2. Open the stock web page at the IP address shown on the device. Find the firmware
+   update section and upload the `.bin` file.
+
+If you want to be able to go back, keep a copy of the stock firmware from
+[GeekMagicClock/smalltv-ultra](https://github.com/GeekMagicClock/smalltv-ultra).
+Builds are about 540 KB. If the stock updater says there isn't enough space, use
+option B.
+
+### Option B: over serial (always works)
+
+Open the case and wire any **3.3 V** USB-to-serial adapter to the edge pads of the
+ESP-12F module. An ESP8266 dev board such as a NodeMCU or Wemos also works: tie its
+RST pin to GND, then connect its TX to TX and RX to RX.
 
 | Adapter | ESP-12F pad |
 |---|---|
 | TX | RXD |
 | RX | TXD |
 | GND | GND |
-| GND, during power-up only | GPIO0 (enters flash mode) |
+| GND, during power-up only | GPIO0 (starts flash mode) |
 
-Power the SmallTV from its own USB. Then:
+Power the SmallTV from its own USB cable, then run:
 
 ```bash
-esptool --port /dev/cu.usbserial-XXXX read-flash 0 0x400000 backup.bin   # keep this private: it contains your WiFi password
+# Back up first. Keep this file private: it contains your WiFi password.
+esptool --port /dev/cu.usbserial-XXXX read-flash 0 0x400000 backup.bin
 esptool --port /dev/cu.usbserial-XXXX write-flash 0x0 smalltv-cgm-display-<version>.bin
 ```
 
-Disconnect GPIO0 and power-cycle.
+Disconnect GPIO0 from GND and power-cycle the display.
 
 ## First setup
 
-1. The screen shows **CGM-Setup**. Join that WiFi network from a phone and open
-   `http://192.168.4.1`. Pick your 2.4 GHz network and enter its password.
-2. The screen shows its IP. Open `http://cgm-display.local` (or the IP), enter the
-   LibreLinkUp follower email and password, and save.
+1. The screen says **Join WiFi network "CGM-Setup"**. Join that network from your phone
+   and open `http://192.168.4.1`. Choose your 2.4 GHz WiFi network and enter its password.
+2. The display restarts and shows its IP address. Open `http://cgm-display.local`, or
+   that IP address. Enter the follower email and password, then tap **Save settings**.
 3. A reading appears within a minute or two.
 
 ## Updating
 
-- Web: open `http://cgm-display.local/update` and upload a `.bin`.
-- Command line, from a clone of this repo:
+- **From the web page:** under *Device*, tap **Firmware update**, or go to
+  `http://cgm-display.local/update`, and upload the `.bin` file.
+- **From the command line**, in a copy of this repo:
 
   ```bash
   ./build.sh --upload cgm-display.local
   ```
 
-  This builds, uploads, then waits until the device reports the new build ID.
+  This builds the firmware and checks that it fits in the device's update space. It then
+  uploads it and waits until the device reports the new build ID.
 
-An upload that is too large, cut off or corrupted is rejected and the current firmware
-keeps running. After "Update Success", leave it powered for ~30 s while it installs.
+After **Update Success**, leave it plugged in for about 30 seconds while it installs.
 
 ## Recovery mode
 
-If a build misbehaves, unplug and replug the power **3 times, each within 10 seconds of
-the last**. The boot screen counts `recovery 1/3`, `2/3`. On the third boot it shows
-**RECOVERY MODE** and starts an open WiFi network **CGM-Recovery**: join it and open
-`http://192.168.4.1/update`. If it can reach your saved WiFi it is also reachable at its
-usual address. Recovery mode also starts by itself after 4 crash-reboots in a row, and
-exits after 5 minutes with no web activity. It runs no glucose code, and can erase all
-settings if a bad setting is the problem.
+If an update misbehaves, unplug the display and plug it back in **3 times, each time
+within 10 seconds of the last**. The boot screen counts up: `power-cycle again: recovery 1/3`, then `2/3`.
+
+<img align="right" src="docs/images/screen-recovery.png" width="200" alt="Recovery mode screen">
+
+On the third boot, the screen shows **RECOVERY MODE** and the display starts an open
+WiFi network called **CGM-Recovery**. Join it and open `http://192.168.4.1/update`. If
+the display can reach your saved WiFi, it is also available at its usual address.
+
+- Recovery mode runs no glucose code. It only offers firmware update, restart and
+  *Erase all settings*, in case a bad setting is the problem.
+- It also starts by itself after 4 crash-restarts in a row.
+- It returns to normal mode after 5 minutes with no web activity.
+
+<br clear="right">
+
+---
 
 ## JSON API
 
-`GET /api/glucose` (CORS enabled):
+`GET /api/glucose` (CORS is enabled)
 
 ```json
-{"mgdl":176,"mmol":9.8,"display":"176","trend":3,"trend_text":"steady",
- "timestamp":1797573600,"age_min":2,"stale":false,"delta_mgdl":3,"delta_display":"+3",
- "range":"in","units":"mg/dL","status":"OK","alert":"none","snoozed":false}
+{
+  "mgdl": 112, "mmol": 6.2, "display": "112",
+  "trend": 3, "trend_text": "steady",
+  "timestamp": 1700000000, "age_min": 2, "stale": false,
+  "delta_mgdl": 2, "delta_display": "+2",
+  "range": "in", "units": "mg/dL",
+  "status": "OK", "alert": "none", "snoozed": false
+}
 ```
 
-`trend`: 1 falling quickly, 2 falling, 3 steady, 4 rising, 5 rising quickly.
-`range`: `ulow`, `low`, `in`, `high`, `vhigh`. `alert`: `none`, `urgent_low`, `low`,
-`high`, `stale`.
+| Field | Values |
+|---|---|
+| `trend` | `1` falling quickly · `2` falling · `3` steady · `4` rising · `5` rising quickly |
+| `range` | `ulow` · `low` · `in` · `high` · `vhigh` |
+| `alert` | `none` · `urgent_low` · `low` · `high` · `stale` |
 
-`GET /info` returns version, build, mode, uptime, memory, WiFi signal, reset reason and
-update space.
+`GET /info` returns the version, build, mode, uptime, free memory, WiFi signal strength,
+reset reason and update space.
 
-## Building
+<details>
+<summary>Example: Home Assistant sensor</summary>
+
+```yaml
+rest:
+  - resource: http://cgm-display.local/api/glucose
+    scan_interval: 60
+    sensor:
+      - name: Glucose
+        value_template: "{{ value_json.mgdl }}"
+        unit_of_measurement: mg/dL
+        json_attributes: [trend_text, delta_display, age_min, range, alert]
+```
+</details>
+
+## Building from source
 
 ```bash
-./build.sh                         # -> cgm-display-firmware.bin
-./build.sh --upload <ip-or-host>   # build and update over WiFi
+./build.sh                         # writes cgm-display-firmware.bin
+./build.sh --upload <ip-or-host>   # builds, then updates the device over WiFi
 ```
 
-The first run creates `.venv/` with PlatformIO and downloads the ESP8266 toolchain.
-Built with the ESP8266 Arduino core 3.1.2, Adafruit GFX + ST7789, ArduinoJson 7.
+The first run creates `.venv/`, installs PlatformIO and downloads the ESP8266 toolchain.
+The firmware uses the ESP8266 Arduino core 3.1.2, Adafruit GFX with the ST7789 driver,
+and ArduinoJson 7.
+
+To redraw the screen images in this README after changing the screen layout, run
+`tools/screen-render/render.sh`.
 
 ## Security and limits
 
-- LibreLinkUp's TLS certificate is not validated (not enough memory on the ESP8266).
-- The follower password and WiFi password are stored in plain text in flash.
-- `/update` has no password: anyone on your network can flash the device.
-- The LibreLinkUp API is unofficial and rate limited; keep the poll interval at 60 s or
-  more.
+- The LibreLinkUp TLS certificate is not checked, because the ESP8266 doesn't have
+  enough memory.
+- The follower password and WiFi password are stored unencrypted in the device's
+  flash memory.
+- `/update` has no password, so anyone on your network can install firmware on the
+  device. Keep it on a network you trust.
+- The LibreLinkUp API is unofficial and rate limited. Keep **Check every** at 60
+  seconds or more.
 
 ## License
 
-[GPL-3.0-or-later](LICENSE).
+[GPL-3.0-or-later](LICENSE). The README images contain only made-up demo data.
