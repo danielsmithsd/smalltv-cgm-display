@@ -37,7 +37,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.3.2"
+#define FW_VERSION "3.4.0"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -66,6 +66,7 @@ struct Cfg {
   String tz = "CST6CDT,M3.2.0,M11.1.0";  // US Central; POSIX TZ string
   int interval = 60;                     // seconds between polls
   int brtDay = 80, brtNight = 10;        // percent
+  int nightColor = 40;                   // percent: how bright colors are drawn at night
   int nightStart = 22, nightEnd = 7;     // hours (local)
   int low = 70, high = 180, urgLow = 55; // always stored in mg/dL
   int rotation = 0;                      // 0..3
@@ -101,6 +102,7 @@ void loadCfg() {
   cfg.interval = d["interval"] | 60;
   cfg.brtDay = constrain((int)(d["brtDay"] | 80), 1, 100);
   cfg.brtNight = constrain((int)(d["brtNight"] | 10), 1, 100);
+  cfg.nightColor = constrain((int)(d["nightColor"] | 40), 5, 100);
   cfg.nightStart = d["nightStart"] | 22;
   cfg.nightEnd = d["nightEnd"] | 7;
   cfg.low = d["low"] | 70;
@@ -122,7 +124,7 @@ bool saveCfg() {
   d["email"] = cfg.email; d["pass"] = cfg.pass; d["region"] = cfg.region;
   d["wssid"] = cfg.wssid; d["wpass"] = cfg.wpass;
   d["ver"] = cfg.ver; d["tz"] = cfg.tz; d["interval"] = cfg.interval;
-  d["brtDay"] = cfg.brtDay; d["brtNight"] = cfg.brtNight;
+  d["brtDay"] = cfg.brtDay; d["brtNight"] = cfg.brtNight; d["nightColor"] = cfg.nightColor;
   d["nightStart"] = cfg.nightStart; d["nightEnd"] = cfg.nightEnd;
   d["low"] = cfg.low; d["high"] = cfg.high; d["urgLow"] = cfg.urgLow;
   d["rotation"] = cfg.rotation; d["swapRB"] = cfg.swapRB; d["blInvert"] = cfg.blInvert;
@@ -183,7 +185,17 @@ void guardService() {
 }
 
 // ---------------------------------------------------------------- display
+// At night every color is scaled toward black (cfg.nightColor %), so the screen glows
+// less even at the lowest backlight. Full() skips that for the urgent-low frame.
+bool dimNow = false;
+uint16_t Full(uint8_t r, uint8_t g, uint8_t b) {
+  if (cfg.swapRB) { uint8_t t = r; r = b; b = t; }
+  return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
+}
 uint16_t C(uint8_t r, uint8_t g, uint8_t b) {
+  if (dimNow) {
+    r = r * cfg.nightColor / 100; g = g * cfg.nightColor / 100; b = b * cfg.nightColor / 100;
+  }
   if (cfg.swapRB) { uint8_t t = r; r = b; b = t; }
   return ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3);
 }
@@ -460,6 +472,16 @@ void splash(const String &l1, const String &l2 = "", const String &l3 = "") {
   printCentered(l3, 120, 170);
 }
 
+void drawAll();
+// Switch dimmed colors on or off when night starts or ends, and redraw.
+void updateNightColors(bool force = false) {
+  bool d = isNight() && cfg.nightColor < 100;
+  if (d == dimNow && !force) return;
+  dimNow = d;
+  tft.fillScreen(BLACK);
+  drawAll();
+}
+
 void applyBrightness() {
   if (blFlashing) return;
   int pct = isNight() ? cfg.brtNight : cfg.brtDay;
@@ -488,7 +510,7 @@ void alertTick() {
   if (shown != a) drawFooter();
   shown = a;
   bool night = isNight();
-  uint16_t fc = a == AL_URGLOW ? C(255, 0, 0) : a == AL_LOW ? C(255, 90, 60)
+  uint16_t fc = a == AL_URGLOW ? Full(255, 0, 0) : a == AL_LOW ? C(255, 90, 60)
               : a == AL_HIGH ? C(255, 200, 0) : C(150, 150, 150);
   bool blink = !night || a == AL_URGLOW;  // at night, low/high/stale show a steady frame
   drawFrame(blink && !phase ? BLACK : fc);
@@ -843,9 +865,10 @@ String hourOpts(int sel) {
   return s;
 }
 // Slider plus a number box (tap to type an exact value). Only the box is submitted.
-String rangeCtl(const char *name, int v) {
-  return String("<span class=rng><input type=range min=1 max=100 step=1 value=") + String(v) +
-         "><input type=number inputmode=numeric min=1 max=100 step=1 name=" + name + " value=" + String(v) + ">%</span>";
+String rangeCtl(const char *name, int v, int lo = 1) {
+  String m = String(lo);
+  return String("<span class=rng><input type=range min=") + m + " max=100 step=1 value=" + String(v) +
+         "><input type=number inputmode=numeric min=" + m + " max=100 step=1 name=" + name + " value=" + String(v) + ">%</span>";
 }
 
 void handleRoot() {
@@ -891,6 +914,7 @@ void handleRoot() {
   o << "<div class=card><h2>Screen</h2>";
   o << row("Day brightness", "", rangeCtl("brtDay", cfg.brtDay));
   o << row("Night brightness", "", rangeCtl("brtNight", cfg.brtNight));
+  o << row("Night colors", "Lower is closer to black", rangeCtl("nightColor", cfg.nightColor, 5));
   o << row("Night hours", "",
            "<span class=hours><select name=nightStart>" + hourOpts(cfg.nightStart) + "</select>to<select name=nightEnd>" +
            hourOpts(cfg.nightEnd) + "</select></span>");
@@ -956,6 +980,7 @@ void handleSave() {
   cfg.mmol = server.arg("units") == "mmol";
   cfg.brtDay = constrain(server.arg("brtDay").toInt(), 1, 100);  // 0 would turn the screen off
   cfg.brtNight = constrain(server.arg("brtNight").toInt(), 1, 100);
+  if (server.hasArg("nightColor")) cfg.nightColor = constrain(server.arg("nightColor").toInt(), 5, 100);
   cfg.nightStart = constrain(server.arg("nightStart").toInt(), 0, 23);
   cfg.nightEnd = constrain(server.arg("nightEnd").toInt(), 0, 23);
   cfg.rotation = constrain(server.arg("rotation").toInt(), 0, 3);
@@ -977,6 +1002,7 @@ void handleSave() {
   tft.fillScreen(BLACK);
   if (!ok) { statusMsg = "Save failed"; }
   nextPoll = 0;
+  dimNow = isNight() && cfg.nightColor < 100;
   drawAll();
 }
 
@@ -1255,6 +1281,7 @@ void loop() {
     restartKeepingReading();
   }
 
+  updateNightColors();
   alertTick();
   applyBrightness();
   delay(5);
