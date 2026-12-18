@@ -37,7 +37,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.3.1"
+#define FW_VERSION "3.3.2"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -728,8 +728,9 @@ h1 small{font-weight:400;color:var(--mut);font-size:13px}
 .pills{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
 .pill{font-size:12px;padding:3px 10px;border-radius:99px;background:#232831;color:var(--mut)}
 .pill.ok{background:rgba(60,207,110,.14);color:var(--ok)}.pill.bad{background:rgba(255,59,59,.16);color:var(--ulow)}.pill.warn{background:rgba(255,196,0,.14);color:var(--warn)}
-.snz{display:flex;gap:6px;margin-top:14px;flex-wrap:wrap;align-items:center;padding-top:12px;border-top:1px solid var(--line)}
-.snz span{color:var(--mut);font-size:13px;margin-right:4px}
+.snz{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
+.snz span{grid-column:1/-1;color:var(--mut);font-size:13px}
+.snz #cx{grid-column:1/-1}
 button,.btn{font:inherit;font-size:14px;border:1px solid var(--line);background:#20252d;color:var(--fg);border-radius:9px;padding:7px 12px;cursor:pointer;text-decoration:none;display:inline-block}
 button:active,.btn:active{background:#2a3039}
 .primary{background:var(--acc)!important;border-color:var(--acc)!important;color:#fff!important;font-weight:600;font-size:16px!important;padding:12px 18px!important;width:100%;box-shadow:0 6px 20px rgba(0,0,0,.4)}
