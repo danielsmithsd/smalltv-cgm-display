@@ -1,0 +1,17 @@
+# Build tooling and output
+.venv/
+.pio/
+.pio-build/
+builds/
+*.bin
+*.zip
+
+# Never publish flash backups: they contain WiFi and LibreLinkUp passwords
+*backup*
+
+# Local history from the recovery (not part of the project)
+broken/
+src.v3-baseline/
+README.txt
+
+.DS_Store
