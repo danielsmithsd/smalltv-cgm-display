@@ -76,6 +76,7 @@ at the top updates live.
 - How old the reading is, and a clock
 - mg/dL or mmol/L
 - Separate day and night brightness, each 1–100%, with night hours you choose. The lowest setting is 1%, so the screen never turns off by accident.
+- **Night colors:** at night every color is drawn closer to black (5–100%, default 40%), so you can leave it on all night. The urgent-low frame stays full bright.
 
 **Alerts**
 - Low, high and no-data alerts flash a frame around the screen. Urgent low also flashes the backlight.
