@@ -4,7 +4,8 @@
 // The stock GeekMagic firmware only has room to install an image of about 520 KB,
 // and the full firmware is bigger. This installer is small. It:
 //   1. joins the WiFi network the stock firmware saved (or opens "CGM-Setup"),
-//   2. downloads the latest release from GitHub and checks its signature,
+//   2. downloads the latest release from GitHub and checks its signature
+//      (a .bin uploaded by hand is installed without that check),
 //   3. installs it and restarts into it.
 // If the download fails, the screen shows an address where a release .bin can be
 // uploaded by hand. It never touches the settings area of the flash.
@@ -72,7 +73,9 @@ bool install() {
   client.setBufferSizes(16384, 512);  // GitHub sends full-size TLS records
   ESPhttpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
   ESPhttpUpdate.rebootOnUpdate(false);
+  requireSigned();  // downloads from GitHub must be signed
   t_httpUpdate_return r = ESPhttpUpdate.update(client, GH_URL);
+  Update.installSignature(nullptr, nullptr);  // manual uploads stay open
   if (r == HTTP_UPDATE_OK) {
     show("Installed!", "Restarting into", "CGM Display...");
     delay(1500);
@@ -115,8 +118,7 @@ void setup() {
   WiFi.begin();           // whatever the stock firmware (or we) saved
   for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) delay(500);
 
-  requireSigned();
-  httpUpdater.setup(&server, "/update");
+  httpUpdater.setup(&server, "/update");  // manual uploads: any firmware
   server.on("/", handleRoot);
   server.on("/retry", HTTP_POST, []() { nextTry = millis(); server.sendHeader("Location", "/"); server.send(303); });
   server.on("/wifi", HTTP_POST, []() {

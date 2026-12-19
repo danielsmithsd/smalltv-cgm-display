@@ -94,7 +94,7 @@ at the top updates live.
 - **Always updatable over WiFi**, in every mode: normal, WiFi setup and recovery
 - **Recovery mode** without opening the case: power-cycle it 3 times quickly. It also starts by itself after 4 crashes in a row.
 - An upload that is too large, cut off or corrupted is rejected, and the current firmware keeps running
-- **Automatic updates** from this repo's releases, once a day at an hour you choose. Every release is signed, and the display installs only signed firmware.
+- **Automatic updates** from this repo's releases, once a day at an hour you choose. Releases are signed, and the display installs a download only if its signature checks out.
 - Checking for new readings pauses while an upload is in progress
 - If no reading arrives for 30 minutes, or WiFi is down for 10 minutes, it restarts itself. The last value stays on screen, marked stale.
 
@@ -205,22 +205,15 @@ After **Update Success**, leave it plugged in for about 30 seconds while it inst
 ### Signed firmware
 
 Every release is signed with a private key that never leaves the maintainer's
-computer. The display installs only firmware carrying that signature, whether it comes
-from GitHub, the web page or the command line. An unsigned or modified file is refused
-with "Signature verification failed", and the current firmware keeps running.
+computer. Firmware the display downloads **by itself** (automatic updates and the
+installer) must carry that signature. A download that is unsigned or modified is
+refused, and the current firmware keeps running.
 
-**Recovery mode** accepts any firmware, so you can always install your own build:
-power-cycle into recovery mode (below) and upload it there. To sign your own builds,
-make a key and point `build.sh` at it:
-
-```bash
-openssl genrsa -out my-key.pem 2048
-SIGNING_KEY=my-key.pem ./build.sh
-```
-
-Put the matching public key in `src/signing_key.h`, then install that build once
-through recovery mode. After that the display accepts your builds, and refuses this
-repo's releases, so turn off automatic updates.
+Firmware you **upload yourself** (the web page, `build.sh --upload`, or the
+installer's upload page) is installed without that check, so your own builds work
+as before. `build.sh` signs builds when it finds a key at
+`~/.config/smalltv-cgm-display/signing-key.pem` (or `$SIGNING_KEY`). Unsigned builds
+work fine for uploading by hand.
 
 ## Recovery mode
 
@@ -323,9 +316,9 @@ To redraw the screen images in this README after changing the screen layout, run
   enough memory.
 - The follower password and WiFi password are stored unencrypted in the device's
   flash memory.
-- `/update` has no password, but it accepts only firmware signed with the release
-  key. Recovery mode accepts any firmware, but entering it takes physical access
-  (three quick power cycles).
+- `/update` has no password, so anyone on your network can install firmware on the
+  device. Keep it on a network you trust. (Automatic updates install only signed
+  releases.)
 - The display contacts only Abbott's LibreLinkUp servers, pool.ntp.org (for the clock),
   and GitHub (once a day, for updates; turn **Install updates automatically** off to
   stop that). GitHub's TLS certificate isn't checked either; the firmware signature

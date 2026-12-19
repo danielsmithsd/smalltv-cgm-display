@@ -42,7 +42,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.8.1"
+#define FW_VERSION "3.8.2"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -1360,9 +1360,9 @@ void handleApiGlucose() {
 // else and before server.begin(), in every mode, so firmware can always be
 // replaced over WiFi (v2 bricked because the setup portal lacked /update).
 // ---------------------------------------------------------------- updates
-// Releases come from GitHub. Every image must carry a signature made with the
-// release key (src/signing_key.h), checked by the updater before it installs;
-// recovery mode skips the check so a lost key can never lock the device.
+// Releases come from GitHub. Firmware the display downloads by itself must carry a
+// signature made with the release key (src/signing_key.h), checked before it is
+// installed. Manual uploads at /update install any firmware.
 #define GH_REPO "danielsmithsd/smalltv-cgm-display"
 #define GH_ASSET "smalltv-cgm-display.bin"
 
@@ -1384,9 +1384,9 @@ void requireSignedUpdates() {
   Update.installSignature(sigHash, sigVerifier);
 }
 
-// Free the checker (and the ~6 KB it holds) once no upload is going on.
-void releaseSignedUpdates() {
-  if (!sigVerifier || holdActive() || Update.isRunning()) return;
+// Remove the check and free the ~6 KB it holds.
+void dropSignedUpdates() {
+  if (!sigVerifier) return;
   Update.installSignature(nullptr, nullptr);
   delete sigVerifier; delete sigHash; delete sigKey;
   sigVerifier = nullptr; sigHash = nullptr; sigKey = nullptr;
@@ -1494,8 +1494,8 @@ void setupCommonRoutes(const char *mode) {
     lastHttpMs = millis();
     if (url.startsWith("/update")) {
       holdUntil = millis() + HOLD_MS; if (!holdUntil) holdUntil = 1;
-      // Set up the signature check only now: it holds ~6 KB while it exists.
-      if (runMode != "recovery") requireSignedUpdates();
+      // Manual uploads install any firmware: drop a leftover signature check.
+      if (!Update.isRunning()) dropSignedUpdates();
     }
     return ESP8266WebServer::CLIENT_REQUEST_CAN_CONTINUE;
   });
@@ -1916,7 +1916,7 @@ void loop() {
   }
 
   updateService();
-  releaseSignedUpdates();
+  if (!Update.isRunning()) dropSignedUpdates();  // only a GitHub install uses it
   updateNightColors();
   static uint32_t lastAlt = 0;
   if (cfg.below == 2 && cur.mgdl >= 0 && millis() - lastAlt > 10000) {
