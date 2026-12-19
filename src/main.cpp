@@ -1720,6 +1720,8 @@ void loop() {
     if (findLeader() && leaderIp != was) nextPoll = 0;
   }
   if (!follower && !hasAccount()) {
+    // No account here: keep looking for a leader to follow (restart picks it up).
+    if (mdnsUp && now - lastDiscover > 60000UL && findLeader()) ESP.restart();
     if (now - lastUi > 5000) {
       lastUi = now;
       splash("Open in a browser:", "http://" + WiFi.localIP().toString(), "to add Libre account");
