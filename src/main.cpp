@@ -23,6 +23,7 @@
 #include <ESP8266WebServer.h>
 #include <ESP8266HTTPClient.h>
 #include <ESP8266HTTPUpdateServer.h>
+#include <ESP8266httpUpdate.h>
 #include <ESP8266mDNS.h>
 #include <WiFiClientSecureBearSSL.h>
 #include <bearssl/bearssl_hash.h>
@@ -31,7 +32,8 @@
 #include <ArduinoJson.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_ST7789.h>
-#include <Fonts/FreeSansBold24pt7b.h>
+#include "font_digits.h"
+#include "signing_key.h"
 #include <Fonts/FreeSans12pt7b.h>
 #include <Fonts/FreeSans9pt7b.h>
 #include <time.h>
@@ -40,7 +42,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.7.0"
+#define FW_VERSION "3.8.0"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -69,6 +71,8 @@ struct Cfg {
   String tz = "CST6CDT,M3.2.0,M11.1.0";  // US Central; POSIX TZ string
   int interval = 60;                     // seconds between polls
   int brtDay = 80, brtNight = 10;        // percent
+  bool autoUpd = true;                   // install new GitHub releases by itself
+  int updHour = 4;                       // local hour to check
   int below = 0;                         // under the number: 0 trend+change, 1 sparkline, 2 alternate
   int nightColor = 40;                   // percent: how bright colors are drawn at night
   int nightStart = 22, nightEnd = 7;     // hours (local)
@@ -114,6 +118,8 @@ void loadCfg() {
   cfg.urgLow = d["urgLow"] | 55;
   cfg.rotation = d["rotation"] | 0;
   cfg.below = constrain((int)(d["below"] | 0), 0, 2);
+  cfg.autoUpd = d["autoUpd"] | true;
+  cfg.updHour = constrain((int)(d["updHour"] | 4), 0, 23);
   cfg.swapRB = d["swapRB"] | true;
   cfg.blInvert = d["blInvert"] | true;
   cfg.mmol = d["mmol"] | false;
@@ -132,7 +138,7 @@ bool saveCfg() {
   d["brtDay"] = cfg.brtDay; d["brtNight"] = cfg.brtNight; d["nightColor"] = cfg.nightColor;
   d["nightStart"] = cfg.nightStart; d["nightEnd"] = cfg.nightEnd;
   d["low"] = cfg.low; d["high"] = cfg.high; d["urgLow"] = cfg.urgLow;
-  d["rotation"] = cfg.rotation; d["below"] = cfg.below; d["swapRB"] = cfg.swapRB; d["blInvert"] = cfg.blInvert;
+  d["rotation"] = cfg.rotation; d["below"] = cfg.below; d["autoUpd"] = cfg.autoUpd; d["updHour"] = cfg.updHour; d["swapRB"] = cfg.swapRB; d["blInvert"] = cfg.blInvert;
   d["mmol"] = cfg.mmol;
   d["alUrgLow"] = cfg.alUrgLow; d["alLow"] = cfg.alLow; d["alHigh"] = cfg.alHigh;
   d["alStale"] = cfg.alStale; d["alNightFlash"] = cfg.alNightFlash;
@@ -290,6 +296,9 @@ String patientId;
 // Leader/follower: the display that logs in to LibreLinkUp advertises "_cgmleader._tcp"
 // and is cgm-display.local. Others find it at boot, take a unique name and read
 // /api/glucose from it over plain HTTP.
+String updStatus   = "Not checked yet";
+bool updNow = false;
+int updLastDay = -1;
 String myName = HOSTNAME;
 bool follower = false, leaderAdvertised = false, historyPulled = false;
 IPAddress leaderIp;
@@ -508,7 +517,7 @@ void drawValue() {
   bool sparkShown = (cfg.below == 1 || (cfg.below == 2 && altSpark)) && drawSpark(stale);
   uint16_t col = (cur.mgdl < 0 || stale) ? C(100, 100, 100) : valueColor(cur.mgdl);
   String s = cur.mgdl < 0 ? String("---") : fmtValue(cur.mgdl);
-  tft.setFont(&FreeSansBold24pt7b);
+  tft.setFont(&FreeSansBold24ptDigits);
   tft.setTextSize(2);
   tft.setTextColor(col);
   int16_t x1, y1; uint16_t w, h;
@@ -520,7 +529,7 @@ void drawValue() {
   int d;
   if (!stale && deltaMg(d)) {
     drawArrow(78, 152, cur.trend, col);
-    tft.setFont(&FreeSansBold24pt7b);
+    tft.setFont(&FreeSansBold24ptDigits);
     tft.setTextColor(col);
     printCentered(fmtDelta(d), 172, 168);
   } else {
@@ -1249,6 +1258,12 @@ void handleRoot() {
   static const char *const ROT[] = {"0°", "90°", "180°", "270°"};
   String rot;
   for (int i = 0; i < 4; i++) rot += "<option value=" + String(i) + (cfg.rotation == i ? " selected>" : ">") + ROT[i];
+  o << "<div class=card><h2>Updates</h2>";
+  o << row("Install updates automatically", "New releases from GitHub, checked once a day", sw("autoUpd", cfg.autoUpd));
+  o << row("Check at", "", "<select name=updHour>" + hourOpts(cfg.updHour) + "</select>");
+  o << "<p class=note id=us>" + esc(updStatus) + "</p><button type=button id=uc>Check now</button>"
+       "<script>document.getElementById('uc').onclick=()=>{fetch('/checkupdate',{method:'POST'});"
+       "document.getElementById('us').textContent='Checking... the display shows progress. Reload in a minute.'}</script></div>";
   o << "<div class=card><details><summary>Advanced</summary>";
   o << row("Region", "LibreLinkUp server", "<select name=region>" + reg + "</select>");
   o << row("Check every", "Seconds, minimum 30",
@@ -1289,6 +1304,8 @@ void handleSave() {
   cfg.mmol = server.arg("units") == "mmol";
   cfg.brtDay = constrain(server.arg("brtDay").toInt(), 1, 100);  // 0 would turn the screen off
   cfg.brtNight = constrain(server.arg("brtNight").toInt(), 1, 100);
+  cfg.autoUpd = server.hasArg("autoUpd");
+  if (server.hasArg("updHour")) cfg.updHour = constrain(server.arg("updHour").toInt(), 0, 23);
   if (server.hasArg("below")) cfg.below = constrain(server.arg("below").toInt(), 0, 2);
   if (server.hasArg("nightColor")) cfg.nightColor = constrain(server.arg("nightColor").toInt(), 5, 100);
   cfg.nightStart = constrain(server.arg("nightStart").toInt(), 0, 23);
@@ -1338,6 +1355,132 @@ void handleApiGlucose() {
 // Routes every web-server mode MUST have. Call this before registering anything
 // else and before server.begin(), in every mode, so firmware can always be
 // replaced over WiFi (v2 bricked because the setup portal lacked /update).
+// ---------------------------------------------------------------- updates
+// Releases come from GitHub. Every image must carry a signature made with the
+// release key (src/signing_key.h), checked by the updater before it installs;
+// recovery mode skips the check so a lost key can never lock the device.
+#define GH_REPO "danielsmithsd/smalltv-cgm-display"
+#define GH_ASSET "smalltv-cgm-display.bin"
+
+struct RtcUpdate { uint32_t magic; char tag[16]; };
+#define RTC_UPD_MAGIC 0x5D7A11ED
+#define RTC_UPD_SLOT 32   // RTC user memory, in 4-byte words (reading uses 0..3)
+
+BearSSL::PublicKey *sigKey = nullptr;
+BearSSL::HashSHA256 *sigHash = nullptr;
+BearSSL::SigningVerifier *sigVerifier = nullptr;
+
+void requireSignedUpdates() {
+  if (!sigVerifier) {
+    String pem = FPSTR(SIGNING_PUBKEY);
+    sigKey = new BearSSL::PublicKey(pem.c_str());
+    sigHash = new BearSSL::HashSHA256();
+    sigVerifier = new BearSSL::SigningVerifier(sigKey);
+  }
+  Update.installSignature(sigHash, sigVerifier);
+}
+
+// Free the checker (and the ~6 KB it holds) once no upload is going on.
+void releaseSignedUpdates() {
+  if (!sigVerifier || holdActive() || Update.isRunning()) return;
+  Update.installSignature(nullptr, nullptr);
+  delete sigVerifier; delete sigHash; delete sigKey;
+  sigVerifier = nullptr; sigHash = nullptr; sigKey = nullptr;
+}
+
+// 3.10.0 > 3.9.2
+bool newerVersion(const String &a, const char *b) {
+  int x[3] = {0}, y[3] = {0};
+  sscanf(a.c_str(), "%d.%d.%d", &x[0], &x[1], &x[2]);
+  sscanf(b, "%d.%d.%d", &y[0], &y[1], &y[2]);
+  for (int i = 0; i < 3; i++) if (x[i] != y[i]) return x[i] > y[i];
+  return false;
+}
+
+// Latest release tag, read from the redirect GitHub sends for /releases/latest.
+String latestRelease() {
+  BearSSL::WiFiClientSecure client;
+  client.setInsecure();  // integrity comes from the signature, not TLS
+  client.setBufferSizes(RX_BUF, 512);
+  HTTPClient http;
+  http.setTimeout(15000);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!http.begin(client, "https://github.com/" GH_REPO "/releases/latest")) return "";
+  const char *keys[] = {"Location"};
+  http.collectHeaders(keys, 1);
+  int code = http.sendRequest("HEAD");
+  String loc = http.header("Location");
+  http.end();
+  int i = loc.lastIndexOf("/tag/v");
+  if (code != 302 || i < 0) { updStatus = "Check failed (HTTP " + String(code) + ")"; return ""; }
+  return loc.substring(i + 6);
+}
+
+String nowText() {
+  if (!timeValid()) return "";
+  time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
+  char b[24]; strftime(b, sizeof b, " (%b %d %H:%M)", &tm);
+  return b;
+}
+
+// Check GitHub and install a newer release. Returns only if nothing was installed.
+void checkForUpdate() {
+  String tag = latestRelease();
+  if (tag.isEmpty()) { updStatus += nowText(); return; }
+  if (!newerVersion(tag, FW_VERSION)) { updStatus = "Up to date: " FW_VERSION " is the latest" + nowText(); return; }
+  // Install from a fresh start: right after boot the heap is in one piece, and the
+  // download needs ~17 KB contiguous for GitHub's 16 KB TLS records.
+  RtcUpdate u = {RTC_UPD_MAGIC, {0}};
+  strncpy(u.tag, tag.c_str(), sizeof u.tag - 1);
+  ESP.rtcUserMemoryWrite(RTC_UPD_SLOT, (uint32_t *)&u, sizeof u);
+  splash("Update " + tag + " found", "Restarting to install...");
+  delay(800);
+  restartKeepingReading();
+}
+
+// At boot, before anything else allocates: install a release found earlier.
+void installPendingUpdate() {
+  RtcUpdate u;
+  if (!ESP.rtcUserMemoryRead(RTC_UPD_SLOT, (uint32_t *)&u, sizeof u) || u.magic != RTC_UPD_MAGIC) return;
+  u.magic = 0;
+  ESP.rtcUserMemoryWrite(RTC_UPD_SLOT, (uint32_t *)&u, sizeof u);  // one attempt only
+  u.tag[sizeof u.tag - 1] = 0;
+  String tag = u.tag;
+  splash("Updating to " + tag, "from GitHub", "Don't unplug");
+  requireSignedUpdates();
+  BearSSL::WiFiClientSecure client;
+  client.setInsecure();               // the signature check protects the image
+  client.setBufferSizes(16384, 512);  // GitHub sends full-size TLS records
+  ESPhttpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
+  ESPhttpUpdate.rebootOnUpdate(false);
+  t_httpUpdate_return r = ESPhttpUpdate.update(client, "https://github.com/" GH_REPO "/releases/download/v" + tag + "/" GH_ASSET);
+  if (r == HTTP_UPDATE_OK) {
+    saveReadingRtc();
+    splash("Updated to " + tag, "Restarting...");
+    delay(1000);
+    ESP.restart();
+  }
+  updStatus = "Update to " + tag + " failed: " + ESPhttpUpdate.getLastErrorString();
+  splash("Update failed", ESPhttpUpdate.getLastErrorString().substring(0, 26), "Starting normally");
+  delay(3000);
+}
+
+// Once a day at the chosen hour, or right away after "Check now". Never during
+// an active urgent low, and never while a manual upload is in progress.
+void updateService() {
+  if (WiFi.status() != WL_CONNECTED || holdActive()) return;
+  bool due = false;
+  if (updNow) due = true;
+  else if (cfg.autoUpd && timeValid()) {
+    time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
+    if (tm.tm_hour == cfg.updHour && tm.tm_yday != updLastDay && millis() > 120000UL) { updLastDay = tm.tm_yday; due = true; }
+  }
+  if (!due) return;
+  if (!updNow && rawAlert() == AL_URGLOW) { updLastDay = -1; return; }  // try again later this hour
+  updNow = false;
+  checkForUpdate();
+}
+
 void setupCommonRoutes(const char *mode) {
   runMode = mode;
   httpUpdater.setup(&server, "/update");
@@ -1345,7 +1488,11 @@ void setupCommonRoutes(const char *mode) {
   // never has to wait behind a slow LibreLinkUp request.
   server.addHook([](const String &, const String &url, WiFiClient *, ESP8266WebServer::ContentTypeFunction) {
     lastHttpMs = millis();
-    if (url.startsWith("/update")) { holdUntil = millis() + HOLD_MS; if (!holdUntil) holdUntil = 1; }
+    if (url.startsWith("/update")) {
+      holdUntil = millis() + HOLD_MS; if (!holdUntil) holdUntil = 1;
+      // Set up the signature check only now: it holds ~6 KB while it exists.
+      if (runMode != "recovery") requireSignedUpdates();
+    }
     return ESP8266WebServer::CLIENT_REQUEST_CAN_CONTINUE;
   });
   server.on("/app.css", []() {
@@ -1365,6 +1512,8 @@ void setupCommonRoutes(const char *mode) {
     d["ota_space"] = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;  // largest image /update accepts
     d["rssi"] = WiFi.RSSI();
     d["tz"] = tzActive;
+    d["auto_update"] = cfg.autoUpd ? String(cfg.updHour) + ":00" : String("off");
+    d["update_status"] = updStatus;
     d["name"] = myName;
     d["role"] = follower ? "follower" : (leaderAdvertised ? "leader" : "standalone");
     if (follower) d["leader"] = leaderIp.toString();
@@ -1493,13 +1642,19 @@ void handleApiHistory() {
 
 // ---------------------------------------------------------------- WiFi / modes
 bool connectWifi() {
-  WiFi.persistent(false);  // we keep credentials in our own settings
+  // Also keep the network in the SDK's own WiFi storage (rewritten only when it
+  // changes), so the installer or a reinstall can join without asking.
+  WiFi.persistent(true);
   WiFi.mode(WIFI_STA);
   WiFi.hostname(HOSTNAME);
   if (cfg.wssid.length()) WiFi.begin(cfg.wssid.c_str(), cfg.wpass.c_str());
   else WiFi.begin();  // fall back to anything the SDK may have saved
   for (int i = 0; i < 60 && WiFi.status() != WL_CONNECTED; i++) { delay(500); guardService(); }
-  return WiFi.status() == WL_CONNECTED;
+  if (WiFi.status() != WL_CONNECTED) return false;
+  if (cfg.wssid.isEmpty()) {  // joined with WiFi saved by the installer or stock firmware: keep it
+    cfg.wssid = WiFi.SSID(); cfg.wpass = WiFi.psk(); saveCfg();
+  }
+  return true;
 }
 
 const char *wifiReason(int st) {
@@ -1668,11 +1823,13 @@ void setup() {
   splash("Connecting to WiFi...", "", fastBoots ? "power-cycle again: recovery " + String(fastBoots) + "/3" : "");
   if (!connectWifi()) runPortal();  // portal restarts the chip when done
   WiFi.setAutoReconnect(true);
+  installPendingUpdate();  // returns only if there was none, or it failed
   applyTz(cfg.tz);
   setupCommonRoutes("normal");
   server.on("/", handleRoot);
   server.on("/save", HTTP_POST, handleSave);
   server.on("/snooze", HTTP_POST, handleSnooze);
+  server.on("/checkupdate", HTTP_POST, []() { updNow = true; server.send(200, "text/plain", "Checking"); });
   server.on("/api/glucose", handleApiGlucose);
   server.on("/api/history", handleApiHistory);
   server.on("/reboot", []() { server.send(200, "text/plain", "Rebooting..."); delay(200); ESP.restart(); });
@@ -1754,6 +1911,8 @@ void loop() {
     restartKeepingReading();
   }
 
+  updateService();
+  releaseSignedUpdates();
   updateNightColors();
   static uint32_t lastAlt = 0;
   if (cfg.below == 2 && cur.mgdl >= 0 && millis() - lastAlt > 10000) {

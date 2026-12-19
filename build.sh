@@ -8,6 +8,12 @@
 #   ./build.sh --upload <ip|host>    build, upload to http://<ip>/update, then
 #                                    wait until the device reports the new build
 #   ./build.sh --out <file.bin>      choose the output path
+#   ./build.sh --installer           build the small installer instead
+#   ./build.sh --release             build both, write release files to ./dist
+#
+# Images are signed with ~/.config/smalltv-cgm-display/signing-key.pem (or
+# $SIGNING_KEY). Devices running official builds only install signed images
+# (recovery mode accepts any). Without the key, builds are unsigned.
 #
 # First run creates ./.venv with PlatformIO and downloads the ESP8266 toolchain
 # (a few minutes). Later runs reuse both.
@@ -19,24 +25,24 @@ VENV="$ROOT/.venv"
 OUT="$ROOT/cgm-display-firmware.bin"
 ENV_NAME="smalltv_ultra"
 UPLOAD_HOST=""
+MODE="firmware"
+SIGNING_KEY="${SIGNING_KEY:-$HOME/.config/smalltv-cgm-display/signing-key.pem}"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --upload) UPLOAD_HOST="${2:?--upload needs an IP or hostname}"; shift 2 ;;
     --out)    OUT="${2:?--out needs a path}"; shift 2 ;;
-    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
+    --installer) MODE="installer"; shift ;;
+    --release) MODE="release"; shift ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
 
-# platformio.ini lives next to main.cpp in ./src, so point PlatformIO's source
-# dir at ./src itself and keep build output out of the source tree.
-export PLATFORMIO_SRC_DIR="$SRC"
-export PLATFORMIO_BUILD_DIR="$ROOT/.pio-build"
-
 # Unique build stamp: shown at /info, used to confirm an upload took effect.
 BUILD_ID="$(date +%Y%m%d-%H%M%S)"
-export PLATFORMIO_BUILD_FLAGS="-DFW_BUILD=\\\"$BUILD_ID\\\""
+FW_VERSION=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' "$SRC/main.cpp")
+export PLATFORMIO_BUILD_DIR="$ROOT/.pio-build"
 
 if [ ! -x "$VENV/bin/pio" ]; then
   echo "==> Setting up PlatformIO in $VENV"
@@ -45,25 +51,65 @@ if [ ! -x "$VENV/bin/pio" ]; then
   "$VENV/bin/pip" install -q platformio
 fi
 
-echo "==> Building (build $BUILD_ID)"
-"$VENV/bin/pio" run -d "$SRC" -e "$ENV_NAME"
+# sign <in> <out>: append the release signature (or copy unsigned without a key).
+sign() {
+  local signer
+  signer="$(ls -d "$HOME"/.platformio/packages/framework-arduinoespressif8266/tools/signing.py 2>/dev/null | head -1)"
+  if [ -f "$SIGNING_KEY" ] && [ -n "$signer" ]; then
+    python3 "$signer" --mode sign --privatekey "$SIGNING_KEY" --bin "$1" --out "$2" 2>/dev/null
+    echo "    signed with $SIGNING_KEY"
+  else
+    cp "$1" "$2"
+    echo "    WARNING: unsigned (no key at $SIGNING_KEY). Devices on official builds will refuse it;" >&2
+    echo "             install it from recovery mode instead." >&2
+  fi
+}
 
-BIN="$PLATFORMIO_BUILD_DIR/$ENV_NAME/firmware.bin"
-cp "$BIN" "$OUT"
-# Keep every build so any version can be re-flashed later.
-FW_VERSION=$(sed -n 's/^#define FW_VERSION "\(.*\)"/\1/p' "$SRC/main.cpp")
-mkdir -p "$ROOT/builds"
-cp "$BIN" "$ROOT/builds/cgm-display-v${FW_VERSION}-${BUILD_ID}.bin"
+# build_firmware <out.bin>
+build_firmware() {
+  # platformio.ini lives next to main.cpp in ./src, so point PlatformIO's source
+  # dir at ./src itself and keep build output out of the source tree.
+  echo "==> Building firmware $FW_VERSION (build $BUILD_ID)"
+  PLATFORMIO_SRC_DIR="$SRC" PLATFORMIO_BUILD_FLAGS="-DFW_BUILD=\\\"$BUILD_ID\\\"" \
+    "$VENV/bin/pio" run -d "$SRC" -e "$ENV_NAME"
+  local bin="$PLATFORMIO_BUILD_DIR/$ENV_NAME/firmware.bin"
+  # Refuse to ship a build that lacks the update route or the build stamp.
+  grep -q "/update" "$bin" || { echo "ERROR: built firmware has no /update route." >&2; exit 1; }
+  grep -q "$BUILD_ID" "$bin" || { echo "ERROR: build stamp $BUILD_ID not found in firmware." >&2; exit 1; }
+  sign "$bin" "$1"
+  # Keep every build so any version can be re-flashed later.
+  mkdir -p "$ROOT/builds"
+  cp "$1" "$ROOT/builds/cgm-display-v${FW_VERSION}-${BUILD_ID}.bin"
+}
 
-# Refuse to ship a build that lacks the update route in its common setup.
-if ! grep -q "/update" "$BIN"; then
-  echo "ERROR: built firmware has no /update route; refusing to continue." >&2
-  exit 1
-fi
-if ! grep -q "$BUILD_ID" "$BIN"; then
-  echo "ERROR: build stamp $BUILD_ID not found in firmware; FW_BUILD flag not applied." >&2
-  exit 1
-fi
+# build_installer <out.bin>
+build_installer() {
+  echo "==> Building installer $FW_VERSION"
+  PLATFORMIO_SRC_DIR="$ROOT/installer" PLATFORMIO_BUILD_DIR="$ROOT/.pio-build-installer" \
+    PLATFORMIO_BUILD_FLAGS="-DINSTALLER_VERSION=\\\"$FW_VERSION\\\"" \
+    "$VENV/bin/pio" run -d "$ROOT/installer" -e installer
+  sign "$ROOT/.pio-build-installer/installer/firmware.bin" "$1"
+  # The stock GeekMagic updater has about 524 KB of room.
+  local size; size=$(stat -f%z "$1" 2>/dev/null || stat -c%s "$1")
+  [ "$size" -lt 480000 ] || { echo "ERROR: installer is $size bytes; it must stay well under 524 KB." >&2; exit 1; }
+  echo "    installer: $1 ($size bytes)"
+}
+
+case "$MODE" in
+  installer)
+    build_installer "$ROOT/cgm-display-installer.bin"
+    exit 0 ;;
+  release)
+    DIST="$ROOT/dist"; rm -rf "$DIST"; mkdir -p "$DIST"
+    [ -f "$SIGNING_KEY" ] || { echo "ERROR: releases must be signed; no key at $SIGNING_KEY" >&2; exit 1; }
+    build_firmware "$DIST/smalltv-cgm-display-v$FW_VERSION.bin"
+    cp "$DIST/smalltv-cgm-display-v$FW_VERSION.bin" "$DIST/smalltv-cgm-display.bin"  # fixed name for auto-update
+    build_installer "$DIST/smalltv-cgm-display-installer-v$FW_VERSION.bin"
+    echo; echo "==> Release files in $DIST:"; ls -l "$DIST"
+    exit 0 ;;
+esac
+
+build_firmware "$OUT"
 
 SIZE=$(stat -f%z "$OUT" 2>/dev/null || stat -c%s "$OUT")
 echo

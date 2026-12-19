@@ -94,6 +94,7 @@ at the top updates live.
 - **Always updatable over WiFi**, in every mode: normal, WiFi setup and recovery
 - **Recovery mode** without opening the case: power-cycle it 3 times quickly. It also starts by itself after 4 crashes in a row.
 - An upload that is too large, cut off or corrupted is rejected, and the current firmware keeps running
+- **Automatic updates** from this repo's releases, once a day at an hour you choose. Every release is signed, and the display installs only signed firmware.
 - Checking for new readings pauses while an upload is in progress
 - If no reading arrives for 30 minutes, or WiFi is down for 10 minutes, it restarts itself. The last value stays on screen, marked stale.
 
@@ -127,16 +128,28 @@ LibreLink account.
 
 ## Install
 
-### Option A: from the stock GeekMagic firmware, over WiFi
+### Option A: from the stock GeekMagic firmware, over WiFi (two steps, mostly automatic)
 
-1. Download `smalltv-cgm-display-<version>.bin` from [Releases](../../releases/latest).
+The stock firmware only has room to install about 520 KB at a time, and the full
+firmware is bigger. So you install a small **installer** first, and it fetches the
+rest from GitHub by itself.
+
+1. Download `smalltv-cgm-display-installer-<version>.bin` from
+   [Releases](../../releases/latest).
 2. Open the stock web page at the IP address shown on the device. Find the firmware
-   update section and upload the `.bin` file.
+   update section and upload the installer.
+3. The display restarts into the installer, joins the WiFi network the stock firmware
+   was using, downloads the latest release from GitHub, checks its signature, and
+   installs it. The screen shows each step. This takes about a minute.
+   - If it can't join your WiFi, the screen says **Join WiFi network "CGM-Setup"**:
+     join it from your phone, open `http://192.168.4.1` and enter your WiFi.
+   - If the download fails, it tries again every 5 minutes. You can also open the
+     address on its screen and upload `smalltv-cgm-display-<version>.bin` by hand.
+4. The full firmware starts and continues with [First setup](#first-setup). It
+   remembers your WiFi from the installer.
 
-If you want to be able to go back, keep a copy of the stock firmware from
+To be able to go back, keep a copy of the stock firmware from
 [GeekMagicClock/smalltv-ultra](https://github.com/GeekMagicClock/smalltv-ultra).
-Builds are about 540 KB. If the stock updater says there isn't enough space, use
-option B.
 
 ### Option B: over serial (always works)
 
@@ -156,7 +169,7 @@ Power the SmallTV from its own USB cable, then run:
 ```bash
 # Back up first. Keep this file private: it contains your WiFi password.
 esptool --port /dev/cu.usbserial-XXXX read-flash 0 0x400000 backup.bin
-esptool --port /dev/cu.usbserial-XXXX write-flash 0x0 smalltv-cgm-display-<version>.bin
+esptool --port /dev/cu.usbserial-XXXX write-flash 0x0 smalltv-cgm-display-<version>.bin   # the full firmware, no installer needed
 ```
 
 Disconnect GPIO0 from GND and power-cycle the display.
@@ -171,18 +184,43 @@ Disconnect GPIO0 from GND and power-cycle the display.
 
 ## Updating
 
+- **Automatically:** under *Updates* on the settings page, **Install updates
+  automatically** is on by default, checking at 4 AM. Once a day at that hour, the
+  display asks GitHub for the latest release. If it's newer, the display restarts,
+  downloads it, checks its signature and installs it. It skips the check during an
+  urgent low. **Check now** does the same right away.
 - **From the web page:** under *Device*, tap **Firmware update**, or go to
-  `http://cgm-display.local/update`, and upload the `.bin` file.
+  `http://cgm-display.local/update`, and upload `smalltv-cgm-display-<version>.bin`.
 - **From the command line**, in a copy of this repo:
 
   ```bash
   ./build.sh --upload cgm-display.local
   ```
 
-  This builds the firmware and checks that it fits in the device's update space. It then
-  uploads it and waits until the device reports the new build ID.
+  This builds and signs the firmware and checks that it fits in the device's update
+  space. It then uploads it and waits until the device reports the new build ID.
 
 After **Update Success**, leave it plugged in for about 30 seconds while it installs.
+
+### Signed firmware
+
+Every release is signed with a private key that never leaves the maintainer's
+computer. The display installs only firmware carrying that signature, whether it comes
+from GitHub, the web page or the command line. An unsigned or modified file is refused
+with "Signature verification failed", and the current firmware keeps running.
+
+**Recovery mode** accepts any firmware, so you can always install your own build:
+power-cycle into recovery mode (below) and upload it there. To sign your own builds,
+make a key and point `build.sh` at it:
+
+```bash
+openssl genrsa -out my-key.pem 2048
+SIGNING_KEY=my-key.pem ./build.sh
+```
+
+Put the matching public key in `src/signing_key.h`, then install that build once
+through recovery mode. After that the display accepts your builds, and refuses this
+repo's releases, so turn off automatic updates.
 
 ## Recovery mode
 
@@ -268,6 +306,8 @@ rest:
 ```bash
 ./build.sh                         # writes cgm-display-firmware.bin
 ./build.sh --upload <ip-or-host>   # builds, then updates the device over WiFi
+./build.sh --installer             # builds the small installer
+./build.sh --release               # signed firmware + installer in dist/, for a release
 ```
 
 The first run creates `.venv/`, installs PlatformIO and downloads the ESP8266 toolchain.
@@ -283,9 +323,13 @@ To redraw the screen images in this README after changing the screen layout, run
   enough memory.
 - The follower password and WiFi password are stored unencrypted in the device's
   flash memory.
-- `/update` has no password, so anyone on your network can install firmware on the
-  device. Keep it on a network you trust.
-- The display contacts only Abbott's LibreLinkUp servers and pool.ntp.org (for the clock).
+- `/update` has no password, but it accepts only firmware signed with the release
+  key. Recovery mode accepts any firmware, but entering it takes physical access
+  (three quick power cycles).
+- The display contacts only Abbott's LibreLinkUp servers, pool.ntp.org (for the clock),
+  and GitHub (once a day, for updates; turn **Install updates automatically** off to
+  stop that). GitHub's TLS certificate isn't checked either; the firmware signature
+  protects downloads.
 - The LibreLinkUp API is unofficial and rate limited. Keep **Check every** at 60
   seconds or more.
 

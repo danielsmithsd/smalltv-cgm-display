@@ -15,3 +15,6 @@ src.v3-baseline/
 README.txt
 
 .DS_Store
+dist/
+.pio-build-installer/
+cgm-display-installer.bin
