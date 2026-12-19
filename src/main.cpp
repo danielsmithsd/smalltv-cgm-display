@@ -40,7 +40,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.5.0"
+#define FW_VERSION "3.5.1"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -519,6 +519,15 @@ void drawValue() {
   }
 }
 
+// "42 min ago", then hours from 60 min, then days from 24 h. Rounded to the
+// nearest unit, so old data never looks fresher than it is (119 min -> 2 hr).
+String ageText(int m) {
+  if (m < 60) return String(m) + " min ago";
+  if (m < 1410) return String((m + 30) / 60) + " hr ago";
+  int d = (m + 720) / 1440;
+  return String(d) + (d == 1 ? " day ago" : " days ago");
+}
+
 void drawFooter() {
   // age line
   tft.fillRect(4, 197, 232, 39, BLACK);
@@ -530,7 +539,7 @@ void drawFooter() {
   if (cur.mgdl < 0) a = "waiting for data";
   else if (age < 0) a = "";
   else if (age < 1) a = "just now";
-  else a = String(age) + " min ago";
+  else a = ageText(age);
   if (age > STALE_MIN) { a += " - STALE"; ac = C(255, 160, 0); }
   tft.setTextColor(ac);
   printCentered(a, 120, 214);
@@ -978,7 +987,7 @@ function render(d){
   const m=[];
   if(d.mgdl!=null){m.push(d.trend_text);
     if(d.delta_display!=null)m.push(d.delta_display+' in 5 min');
-    if(d.age_min!=null)m.push(d.age_min<1?'just now':d.age_min+' min ago');}
+    if(d.age_min!=null){const a=d.age_min;let t;if(a<1)t='just now';else if(a<60)t=a+' min ago';else if(a<1410)t=Math.floor((a+30)/60)+' hr ago';else{const n=Math.floor((a+720)/1440);t=n+(n==1?' day ago':' days ago');}m.push(t);}}
   else m.push('waiting for the first reading');
   $('m').textContent=m.join(' · ');
   const p=[];

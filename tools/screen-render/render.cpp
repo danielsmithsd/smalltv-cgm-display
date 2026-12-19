@@ -183,6 +183,15 @@ void drawValue() {
   }
 }
 
+// "42 min ago", then hours from 60 min, then days from 24 h. Rounded to the
+// nearest unit, so old data never looks fresher than it is (119 min -> 2 hr).
+String ageText(int m) {
+  if (m < 60) return String(m) + " min ago";
+  if (m < 1410) return String((m + 30) / 60) + " hr ago";
+  int d = (m + 720) / 1440;
+  return String(d) + (d == 1 ? " day ago" : " days ago");
+}
+
 void drawFooter() {
   tft.fillRect(4, 197, 232, 39, BLACK);
   tft.setFont(&FreeSans12pt7b);
@@ -191,7 +200,7 @@ void drawFooter() {
   String a;
   uint16_t ac = C(170, 170, 170);
   if (age < 1) a = "just now";
-  else a = String(age) + " min ago";
+  else a = ageText(age);
   if (age > STALE_MIN) { a += " - STALE"; ac = C(255, 160, 0); }
   tft.setTextColor(ac);
   printCentered(a, 120, 214);
