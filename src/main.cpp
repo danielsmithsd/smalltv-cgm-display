@@ -40,7 +40,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.6.0"
+#define FW_VERSION "3.6.1"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -66,8 +66,7 @@ struct Cfg {
   String wssid, wpass;                   // WiFi credentials (stored by us, not the SDK)
   String region = "us";
   String ver = "4.16.0";
-  String tz = "CST6CDT,M3.2.0,M11.1.0";  // US Central; POSIX TZ string (used when tzAuto is off)
-  bool tzAuto = true;                    // find the time zone from the internet location
+  String tz = "CST6CDT,M3.2.0,M11.1.0";  // US Central; POSIX TZ string
   int interval = 60;                     // seconds between polls
   int brtDay = 80, brtNight = 10;        // percent
   int below = 0;                         // under the number: 0 trend+change, 1 sparkline, 2 alternate
@@ -104,7 +103,6 @@ void loadCfg() {
   cfg.region = d["region"] | "us";
   cfg.ver = d["ver"] | "4.16.0";
   cfg.tz = d["tz"] | "CST6CDT,M3.2.0,M11.1.0";
-  cfg.tzAuto = d["tzAuto"] | false;  // older settings had no Automatic option
   cfg.interval = d["interval"] | 60;
   cfg.brtDay = constrain((int)(d["brtDay"] | 80), 1, 100);
   cfg.brtNight = constrain((int)(d["brtNight"] | 10), 1, 100);
@@ -130,7 +128,7 @@ bool saveCfg() {
   JsonDocument d;
   d["email"] = cfg.email; d["pass"] = cfg.pass; d["region"] = cfg.region;
   d["wssid"] = cfg.wssid; d["wpass"] = cfg.wpass;
-  d["ver"] = cfg.ver; d["tz"] = cfg.tz; d["tzAuto"] = cfg.tzAuto; d["interval"] = cfg.interval;
+  d["ver"] = cfg.ver; d["tz"] = cfg.tz; d["interval"] = cfg.interval;
   d["brtDay"] = cfg.brtDay; d["brtNight"] = cfg.brtNight; d["nightColor"] = cfg.nightColor;
   d["nightStart"] = cfg.nightStart; d["nightEnd"] = cfg.nightEnd;
   d["low"] = cfg.low; d["high"] = cfg.high; d["urgLow"] = cfg.urgLow;
@@ -1025,127 +1023,63 @@ struct PageOut {
   void end() { flush(); server.sendContent(""); }
 };
 
-// Time zones: "#Group" lines, then "Name|POSIX TZ|IANA names" (the IANA names let
-// the page pick the phone's own zone). Kept in flash.
+// Time zones: "#Group" lines, then "Name|POSIX TZ". Kept in flash.
 const char TZ_LIST[] PROGMEM = R"TZ(#North America
-US Eastern (New York)|EST5EDT,M3.2.0,M11.1.0|America/New_York America/Detroit America/Toronto America/Indiana/Indianapolis America/Kentucky/Louisville
-US Central (Chicago)|CST6CDT,M3.2.0,M11.1.0|America/Chicago America/Winnipeg America/Indiana/Knox America/Menominee
-US Mountain (Denver)|MST7MDT,M3.2.0,M11.1.0|America/Denver America/Edmonton America/Boise
-US Arizona (Phoenix)|MST7|America/Phoenix
-US Pacific (Los Angeles)|PST8PDT,M3.2.0,M11.1.0|America/Los_Angeles America/Vancouver
-Alaska (Anchorage)|AKST9AKDT,M3.2.0,M11.1.0|America/Anchorage America/Juneau
-Hawaii (Honolulu)|HST10|Pacific/Honolulu
-Atlantic (Halifax)|AST4ADT,M3.2.0,M11.1.0|America/Halifax
-Newfoundland (St. John's)|NST3:30NDT,M3.2.0,M11.1.0|America/St_Johns
-Puerto Rico|AST4|America/Puerto_Rico
-Mexico City|CST6|America/Mexico_City America/Monterrey
+US Eastern (New York)|EST5EDT,M3.2.0,M11.1.0
+US Central (Chicago)|CST6CDT,M3.2.0,M11.1.0
+US Mountain (Denver)|MST7MDT,M3.2.0,M11.1.0
+US Arizona (Phoenix)|MST7
+US Pacific (Los Angeles)|PST8PDT,M3.2.0,M11.1.0
+Alaska (Anchorage)|AKST9AKDT,M3.2.0,M11.1.0
+Hawaii (Honolulu)|HST10
+Atlantic (Halifax)|AST4ADT,M3.2.0,M11.1.0
+Newfoundland (St. John's)|NST3:30NDT,M3.2.0,M11.1.0
+Puerto Rico|AST4
+Mexico City|CST6
 #South America
-Bogota, Lima|<-05>5|America/Bogota America/Lima
-Santiago|<-04>4<-03>,M9.1.6/24,M4.1.6/24|America/Santiago
-Sao Paulo, Buenos Aires|<-03>3|America/Sao_Paulo America/Argentina/Buenos_Aires America/Montevideo
+Bogota, Lima|<-05>5
+Santiago|<-04>4<-03>,M9.1.6/24,M4.1.6/24
+Sao Paulo, Buenos Aires|<-03>3
 #Europe and Africa
-UTC|UTC0|UTC Etc/UTC
-UK (London)|GMT0BST,M3.5.0/1,M10.5.0|Europe/London
-Ireland (Dublin)|IST-1GMT0,M10.5.0,M3.5.0/1|Europe/Dublin
-Portugal (Lisbon)|WET0WEST,M3.5.0/1,M10.5.0|Europe/Lisbon Atlantic/Canary
-Central Europe (Paris, Berlin)|CET-1CEST,M3.5.0,M10.5.0/3|Europe/Paris Europe/Berlin Europe/Madrid Europe/Rome Europe/Amsterdam Europe/Brussels Europe/Vienna Europe/Zurich Europe/Stockholm Europe/Oslo Europe/Copenhagen Europe/Warsaw Europe/Prague Europe/Budapest
-Eastern Europe (Athens, Helsinki)|EET-2EEST,M3.5.0/3,M10.5.0/4|Europe/Athens Europe/Helsinki Europe/Kyiv Europe/Kiev Europe/Bucharest Europe/Sofia Europe/Riga Europe/Vilnius Europe/Tallinn
-Istanbul|<+03>-3|Europe/Istanbul
-Moscow|MSK-3|Europe/Moscow
-Israel (Jerusalem)|IST-2IDT,M3.4.4/26,M10.5.0|Asia/Jerusalem
-Cairo|EET-2EEST,M4.5.5/0,M10.5.4/24|Africa/Cairo
-Lagos|WAT-1|Africa/Lagos
-Johannesburg|SAST-2|Africa/Johannesburg
-Nairobi|EAT-3|Africa/Nairobi
+UTC|UTC0
+UK (London)|GMT0BST,M3.5.0/1,M10.5.0
+Ireland (Dublin)|IST-1GMT0,M10.5.0,M3.5.0/1
+Portugal (Lisbon)|WET0WEST,M3.5.0/1,M10.5.0
+Central Europe (Paris, Berlin)|CET-1CEST,M3.5.0,M10.5.0/3
+Eastern Europe (Athens, Helsinki)|EET-2EEST,M3.5.0/3,M10.5.0/4
+Istanbul|<+03>-3
+Moscow|MSK-3
+Israel (Jerusalem)|IST-2IDT,M3.4.4/26,M10.5.0
+Cairo|EET-2EEST,M4.5.5/0,M10.5.4/24
+Lagos|WAT-1
+Johannesburg|SAST-2
+Nairobi|EAT-3
 #Asia and Pacific
-Dubai|<+04>-4|Asia/Dubai
-Pakistan (Karachi)|PKT-5|Asia/Karachi
-India|IST-5:30|Asia/Kolkata Asia/Calcutta
-Bangkok, Jakarta|<+07>-7|Asia/Bangkok Asia/Jakarta Asia/Ho_Chi_Minh
-Singapore, Kuala Lumpur|<+08>-8|Asia/Singapore Asia/Kuala_Lumpur
-China, Hong Kong, Taiwan|CST-8|Asia/Shanghai Asia/Hong_Kong Asia/Taipei
-Philippines (Manila)|PST-8|Asia/Manila
-Japan (Tokyo)|JST-9|Asia/Tokyo
-Korea (Seoul)|KST-9|Asia/Seoul
-Australia Western (Perth)|AWST-8|Australia/Perth
-Australia Central (Adelaide)|ACST-9:30ACDT,M10.1.0,M4.1.0/3|Australia/Adelaide
-Australia Northern (Darwin)|ACST-9:30|Australia/Darwin
-Australia Queensland (Brisbane)|AEST-10|Australia/Brisbane
-Australia Eastern (Sydney, Melbourne)|AEST-10AEDT,M10.1.0,M4.1.0/3|Australia/Sydney Australia/Melbourne Australia/Hobart Australia/Canberra
-New Zealand (Auckland)|NZST-12NZDT,M9.5.0,M4.1.0/3|Pacific/Auckland
+Dubai|<+04>-4
+Pakistan (Karachi)|PKT-5
+India|IST-5:30
+Bangkok, Jakarta|<+07>-7
+Singapore, Kuala Lumpur|<+08>-8
+China, Hong Kong, Taiwan|CST-8
+Philippines (Manila)|PST-8
+Japan (Tokyo)|JST-9
+Korea (Seoul)|KST-9
+Australia Western (Perth)|AWST-8
+Australia Central (Adelaide)|ACST-9:30ACDT,M10.1.0,M4.1.0/3
+Australia Northern (Darwin)|ACST-9:30
+Australia Queensland (Brisbane)|AEST-10
+Australia Eastern (Sydney, Melbourne)|AEST-10AEDT,M10.1.0,M4.1.0/3
+New Zealand (Auckland)|NZST-12NZDT,M9.5.0,M4.1.0/3
 )TZ";
 
 // ---- time zone
+// The only outside servers this firmware contacts: Abbott's LibreLinkUp, and
+// pool.ntp.org for the clock. The time zone itself is a setting.
 String tzActive;        // POSIX string in use now
-String tzAutoName;      // what Automatic found, e.g. "America/Chicago (US Central)"
-String tzAutoErr;
-uint32_t tzNextLookup = 0;
-
 void applyTz(const String &posix) {
   if (posix == tzActive) return;
   tzActive = posix;
-  configTime(tzActive.c_str(), "pool.ntp.org", "time.google.com");
-}
-
-// Find an IANA name in TZ_LIST. Fills POSIX string and label; false if not listed.
-bool tzFromIana(const String &iana, String &posix, String &label) {
-  char line[256];
-  const char *p = TZ_LIST;
-  while (pgm_read_byte(p)) {
-    size_t n = 0; char c;
-    while ((c = pgm_read_byte(p)) && c != '\n') { if (n < sizeof line - 1) line[n++] = c; p++; }
-    if (c) p++;
-    line[n] = 0;
-    if (!n || line[0] == '#') continue;
-    char *a = strchr(line, '|'); if (!a) continue; *a++ = 0;
-    char *b = strchr(a, '|'); if (!b) continue; *b++ = 0;
-    for (char *t = strtok(b, " "); t; t = strtok(nullptr, " ")) {
-      if (iana == t) { posix = a; label = line; return true; }
-    }
-  }
-  return false;
-}
-
-// Automatic time zone: ask ip-api.com (plain HTTP, small reply) where this network
-// is. A listed zone gets its full daylight-saving rules; any other zone gets its
-// current UTC offset, refreshed every 6 hours so a DST change is picked up.
-bool tzLookup() {
-  WiFiClient client;
-  HTTPClient http;
-  http.setTimeout(8000);
-  if (!http.begin(client, "http://ip-api.com/json/?fields=status,timezone,offset")) { tzAutoErr = "lookup failed"; return false; }
-  int code = http.GET();
-  if (code != 200) { tzAutoErr = "lookup HTTP " + String(code); http.end(); return false; }
-  JsonDocument d;
-  DeserializationError e = deserializeJson(d, http.getStream());
-  http.end();
-  if (e || String((const char *)(d["status"] | "")) != "success") { tzAutoErr = "lookup gave no time zone"; return false; }
-  String iana = d["timezone"] | "";
-  long off = d["offset"] | 0L;  // seconds east of UTC, now
-  String posix, label;
-  if (tzFromIana(iana, posix, label)) {
-    tzAutoName = iana + " (" + label + ")";
-  } else {
-    long m = labs(off) / 60;
-    char nm[12], ps[12];
-    snprintf(nm, sizeof nm, "<%c%02ld%02ld>", off < 0 ? '-' : '+', m / 60, m % 60);
-    if (m % 60) snprintf(ps, sizeof ps, "%c%ld:%02ld", off < 0 ? '+' : '-', m / 60, m % 60);
-    else snprintf(ps, sizeof ps, "%c%ld", off < 0 ? '+' : '-', m / 60);
-    if (off == 0) strcpy(ps, "0");
-    posix = String(nm) + ps;
-    tzAutoName = iana + " (UTC" + String(nm).substring(1, 4) + ":" + String(nm).substring(4, 6) + ")";
-  }
-  tzAutoErr = "";
-  applyTz(posix);
-  return true;
-}
-
-void tzService() {
-  if (!cfg.tzAuto) { applyTz(cfg.tz); return; }
-  if (WiFi.status() != WL_CONNECTED || (int32_t)(millis() - tzNextLookup) < 0) return;
-  bool ok = tzLookup();
-  tzNextLookup = millis() + (ok ? 6UL * 3600000UL : 600000UL);
-  if (!ok && tzActive.isEmpty()) applyTz(cfg.tz);  // until a lookup works
+  configTime(tzActive.c_str(), "pool.ntp.org");
 }
 
 const char TZ_CUSTOM[] PROGMEM = "<div><label>Daylight saving</label><select id=tzr><option value=''>None"
@@ -1158,16 +1092,13 @@ const nm=m=>{const a=Math.abs(m),h=Math.floor(a/60),mm=a%60;return '<'+(m<0?'-':
 const px=m=>{const a=Math.abs(m),h=Math.floor(a/60),mm=a%60;return m==0?'0':(m>0?'-':'')+h+(mm?':'+String(mm).padStart(2,'0'):'')};
 const build=()=>{if(o.value==='')return;const m=+o.value,R=r.value;let v=nm(m)+px(m);
 if(R){let rule=R;if(R=='eu'){const h=m/60;rule='M3.5.0/'+(1+h)+',M10.5.0/'+(2+h)}v+=nm(m+60)+','+rule}t.value=v};
-const sync=()=>{const k=s.value;c.hidden=k!='custom';if(k!='custom'&&k!='auto')t.value=k};
+const sync=()=>{const k=s.value;c.hidden=k!='custom';if(k!='custom')t.value=k};
 s.onchange=sync;o.onchange=build;r.onchange=build;sync();})()</script>)JS";
 
 void tzControl(PageOut &o) {
-  String hint = "Daylight saving time switches automatically.";
-  if (cfg.tzAuto) hint = tzAutoName.length() ? "Found: " + esc(tzAutoName) : tzAutoErr.length() ? "Not found yet (" + esc(tzAutoErr) + ")" : "Looking it up...";
-  o << "<div class=row><span>Time zone<span class=hint>" + hint + "</span></span></div>"
+  o << "<div class=row><span>Time zone<span class=hint>Daylight saving time switches automatically.</span></span></div>"
        "<select name=tzsel id=tzs style='width:100%'>";
-  o << String("<option value=auto") + (cfg.tzAuto ? " selected>" : ">") + "Automatic (from your internet location)";
-  bool matched = cfg.tzAuto;
+  bool matched = false;
   String opts;
   char line[256];
   const char *p = TZ_LIST;
@@ -1184,7 +1115,6 @@ void tzControl(PageOut &o) {
       inGroup = true;
     } else {
       char *a = strchr(line, '|'); if (!a) continue; *a++ = 0;
-      char *b = strchr(a, '|'); if (!b) continue; *b = 0;
       bool sel = !matched && cfg.tz == a;
       if (sel) matched = true;
       opts += "<option value='" + esc(a) + "'" + (sel ? " selected>" : ">") + line;
@@ -1351,10 +1281,7 @@ void handleSave() {
   cfg.nightStart = constrain(server.arg("nightStart").toInt(), 0, 23);
   cfg.nightEnd = constrain(server.arg("nightEnd").toInt(), 0, 23);
   cfg.rotation = constrain(server.arg("rotation").toInt(), 0, 3);
-  if (server.hasArg("tzsel")) {
-    cfg.tzAuto = server.arg("tzsel") == "auto";
-    if (!cfg.tzAuto) { cfg.tz = server.arg("tz"); cfg.tz.trim(); }
-  } else if (server.hasArg("tz")) cfg.tz = server.arg("tz");
+  if (server.hasArg("tz")) { cfg.tz = server.arg("tz"); cfg.tz.trim(); }
   if (cfg.tz.isEmpty()) cfg.tz = "CST6CDT,M3.2.0,M11.1.0";
   cfg.swapRB = server.hasArg("swapRB");
   cfg.blInvert = server.hasArg("blInvert");
@@ -1368,8 +1295,7 @@ void handleSave() {
   server.send(303);
   // apply
   lluHost = ""; token = ""; statusMsg = ""; curBrightness = -1;
-  tzNextLookup = millis();  // Automatic: look up again now
-  if (!cfg.tzAuto) applyTz(cfg.tz);
+  applyTz(cfg.tz);
   tft.setRotation(cfg.rotation);
   tft.fillScreen(BLACK);
   if (!ok) { statusMsg = "Save failed"; }
@@ -1426,7 +1352,6 @@ void setupCommonRoutes(const char *mode) {
     d["ota_space"] = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;  // largest image /update accepts
     d["rssi"] = WiFi.RSSI();
     d["tz"] = tzActive;
-    d["tz_auto"] = cfg.tzAuto ? (tzAutoName.length() ? tzAutoName : "pending: " + tzAutoErr) : String("off");
     d["ip"] = WiFi.localIP().toString();
     d["reset_reason"] = ESP.getResetReason();
     d["units"] = unitLabel();
@@ -1624,8 +1549,7 @@ void setup() {
   splash("Connecting to WiFi...", "", fastBoots ? "power-cycle again: recovery " + String(fastBoots) + "/3" : "");
   if (!connectWifi()) runPortal();  // portal restarts the chip when done
   WiFi.setAutoReconnect(true);
-  applyTz(cfg.tz);  // Automatic replaces this once its lookup works
-  tzNextLookup = millis();
+  applyTz(cfg.tz);
   setupCommonRoutes("normal");
   server.on("/", handleRoot);
   server.on("/save", HTTP_POST, handleSave);
@@ -1699,7 +1623,6 @@ void loop() {
     restartKeepingReading();
   }
 
-  tzService();
   updateNightColors();
   static uint32_t lastAlt = 0;
   if (cfg.below == 2 && cur.mgdl >= 0 && millis() - lastAlt > 10000) {
