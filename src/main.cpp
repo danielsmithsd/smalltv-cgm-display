@@ -42,7 +42,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.8.0"
+#define FW_VERSION "3.8.1"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -260,13 +260,17 @@ uint32_t lastHttpMs = 0;    // last web request (keeps recovery mode open while 
 // during an outage keeps showing the old value as STALE instead of "---".
 struct RtcReading { uint32_t magic; int32_t mgdl; int32_t trend; int32_t ts; };
 #define RTC_MAGIC 0xC6D15A7E
+// RTC user memory is counted in 4-byte words. Words 0..31 (the first 128 bytes)
+// belong to the bootloader: an update leaves its "copy the new image" command
+// there, so nothing of ours may be written below word 32.
+#define RTC_READING_SLOT 40
 void saveReadingRtc() {
   RtcReading r = {RTC_MAGIC, cur.mgdl, cur.trend, (int32_t)cur.ts};
-  ESP.rtcUserMemoryWrite(0, (uint32_t *)&r, sizeof r);
+  ESP.rtcUserMemoryWrite(RTC_READING_SLOT, (uint32_t *)&r, sizeof r);
 }
 void restoreReadingRtc() {
   RtcReading r;
-  if (!ESP.rtcUserMemoryRead(0, (uint32_t *)&r, sizeof r) || r.magic != RTC_MAGIC) return;
+  if (!ESP.rtcUserMemoryRead(RTC_READING_SLOT, (uint32_t *)&r, sizeof r) || r.magic != RTC_MAGIC) return;
   if (r.mgdl < 0 || r.mgdl > 1000) return;
   cur.mgdl = r.mgdl; cur.trend = r.trend; cur.ts = (time_t)r.ts;
 }
@@ -1364,7 +1368,7 @@ void handleApiGlucose() {
 
 struct RtcUpdate { uint32_t magic; char tag[16]; };
 #define RTC_UPD_MAGIC 0x5D7A11ED
-#define RTC_UPD_SLOT 32   // RTC user memory, in 4-byte words (reading uses 0..3)
+#define RTC_UPD_SLOT 32   // words 32..36; the reading uses 40..43
 
 BearSSL::PublicKey *sigKey = nullptr;
 BearSSL::HashSHA256 *sigHash = nullptr;
@@ -1455,7 +1459,7 @@ void installPendingUpdate() {
   ESPhttpUpdate.rebootOnUpdate(false);
   t_httpUpdate_return r = ESPhttpUpdate.update(client, "https://github.com/" GH_REPO "/releases/download/v" + tag + "/" GH_ASSET);
   if (r == HTTP_UPDATE_OK) {
-    saveReadingRtc();
+    // No saveReadingRtc() here: the reading only lives through soft restarts anyway.
     splash("Updated to " + tag, "Restarting...");
     delay(1000);
     ESP.restart();
