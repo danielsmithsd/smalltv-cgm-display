@@ -18,6 +18,7 @@
 #include <Arduino.h>
 #include <vector>
 #include <algorithm>
+#include <functional>
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266HTTPClient.h>
@@ -39,7 +40,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.4.1"
+#define FW_VERSION "3.5.0"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -68,6 +69,7 @@ struct Cfg {
   String tz = "CST6CDT,M3.2.0,M11.1.0";  // US Central; POSIX TZ string
   int interval = 60;                     // seconds between polls
   int brtDay = 80, brtNight = 10;        // percent
+  int below = 0;                         // under the number: 0 trend+change, 1 sparkline, 2 alternate
   int nightColor = 40;                   // percent: how bright colors are drawn at night
   int nightStart = 22, nightEnd = 7;     // hours (local)
   int low = 70, high = 180, urgLow = 55; // always stored in mg/dL
@@ -111,6 +113,7 @@ void loadCfg() {
   cfg.high = d["high"] | 180;
   cfg.urgLow = d["urgLow"] | 55;
   cfg.rotation = d["rotation"] | 0;
+  cfg.below = constrain((int)(d["below"] | 0), 0, 2);
   cfg.swapRB = d["swapRB"] | true;
   cfg.blInvert = d["blInvert"] | true;
   cfg.mmol = d["mmol"] | false;
@@ -129,7 +132,7 @@ bool saveCfg() {
   d["brtDay"] = cfg.brtDay; d["brtNight"] = cfg.brtNight; d["nightColor"] = cfg.nightColor;
   d["nightStart"] = cfg.nightStart; d["nightEnd"] = cfg.nightEnd;
   d["low"] = cfg.low; d["high"] = cfg.high; d["urgLow"] = cfg.urgLow;
-  d["rotation"] = cfg.rotation; d["swapRB"] = cfg.swapRB; d["blInvert"] = cfg.blInvert;
+  d["rotation"] = cfg.rotation; d["below"] = cfg.below; d["swapRB"] = cfg.swapRB; d["blInvert"] = cfg.blInvert;
   d["mmol"] = cfg.mmol;
   d["alUrgLow"] = cfg.alUrgLow; d["alLow"] = cfg.alLow; d["alHigh"] = cfg.alHigh;
   d["alStale"] = cfg.alStale; d["alNightFlash"] = cfg.alNightFlash;
@@ -274,6 +277,35 @@ void histAdd(time_t ts, int mg) {
   if (histCount < HIST_N) histCount++;
 }
 
+// Sparkline: one point per ~5 minutes for the last 3 hours.
+#define SPARK_N 40
+#define SPARK_SPAN 10800
+Hist spark[SPARK_N];
+uint8_t sparkHead = 0, sparkCount = 0;
+bool sparkFilled = false;      // history backfilled from LibreLinkUp's graph
+uint8_t sparkFillTries = 0;
+int graphSeen = -1;            // readings found in the last graph response (diagnostics)
+String patientId;
+
+Hist &sparkAt(uint8_t i) { return spark[(sparkHead + SPARK_N - sparkCount + i) % SPARK_N]; }  // 0 = oldest
+
+void sparkAdd(time_t ts, int mg) {
+  if (!ts || mg <= 0) return;
+  for (uint8_t i = 0; i < sparkCount; i++)          // about one point per 5 min
+    if (labs((long)(sparkAt(i).ts - ts)) < 240) return;
+  // Insert in time order (backfilled points are older), keep the newest SPARK_N.
+  Hist tmp[SPARK_N + 1]; uint8_t n = 0; bool put = false;
+  for (uint8_t i = 0; i < sparkCount; i++) {
+    if (!put && ts < sparkAt(i).ts) { tmp[n++] = {ts, (int16_t)mg}; put = true; }
+    tmp[n++] = sparkAt(i);
+  }
+  if (!put) tmp[n++] = {ts, (int16_t)mg};
+  uint8_t start = n > SPARK_N ? n - SPARK_N : 0;
+  sparkHead = 0; sparkCount = 0;
+  for (uint8_t i = start; i < n; i++) { spark[sparkCount++] = tmp[i]; }
+  sparkHead = sparkCount % SPARK_N;
+}
+
 // Change from the reading closest to 5 minutes before the current one
 // (looking 3..10 minutes back). False if there is none.
 bool deltaMg(int &out) {
@@ -405,9 +437,66 @@ void drawArrow(int cx, int cy, int trend, uint16_t col) {
   tft.fillTriangle(tx, ty, nx + px * hw, ny + py * hw, nx - px * hw, ny - py * hw, col);
 }
 
+// 3-hour sparkline under the number (it may reach up behind it). The dashed middle line is
+// halfway between the lowest and highest point, labeled with that value.
+bool altSpark = false;  // in "alternate" mode: sparkline showing now
+#define SPK_MID 148
+#define SPK_HALF 44
+#define SPK_X0 8
+#define SPK_X1 232
+// Range color at ~45%, so the line stays behind the number.
+uint16_t sparkColor(int v, bool stale, int pct) {
+  uint8_t r, g, b;
+  if (stale) { r = 150; g = 150; b = 150; }
+  else if (v < cfg.urgLow) { r = 255; g = 40; b = 40; }
+  else if (v < cfg.low) { r = 255; g = 90; b = 60; }
+  else if (v > cfg.high + 70) { r = 255; g = 130; b = 0; }
+  else if (v > cfg.high) { r = 255; g = 200; b = 0; }
+  else { r = 60; g = 230; b = 90; }
+  return C(r * pct / 100, g * pct / 100, b * pct / 100);
+}
+
+// Returns false if there are fewer than 2 points to draw.
+bool drawSpark(bool stale) {
+  time_t now = timeValid() ? time(nullptr) : cur.ts;
+  Hist pts[SPARK_N + 1]; uint8_t n = 0;
+  for (uint8_t i = 0; i < sparkCount; i++)
+    if ((long)(now - sparkAt(i).ts) <= SPARK_SPAN) pts[n++] = sparkAt(i);
+  if (cur.mgdl > 0 && cur.ts && (!n || cur.ts > pts[n - 1].ts)) pts[n++] = {cur.ts, (int16_t)cur.mgdl};
+  if (n < 2) return false;
+  int lo = 9999, hi = -1;
+  for (uint8_t i = 0; i < n; i++) { lo = min(lo, (int)pts[i].mg); hi = max(hi, (int)pts[i].mg); }
+  int mid = (lo + hi + 1) / 2;
+  int half = max((hi - lo + 1) / 2, 20);  // a flat stretch stays flat: at least +/-20 mg/dL
+  // dashed middle line, labeled with its value
+  uint16_t lc = C(60, 60, 60);
+  for (int x = SPK_X0 + 30; x < SPK_X1; x += 8) tft.drawFastHLine(x, SPK_MID, 4, lc);
+  tft.setFont(&FreeSans9pt7b);
+  tft.setTextSize(1);
+  tft.setTextColor(C(105, 105, 105));
+  tft.setCursor(SPK_X0, SPK_MID + 6);
+  tft.print(fmtValue(mid));
+  int px = -1, py = 0;
+  for (uint8_t i = 0; i < n; i++) {
+    long age = max((long)(now - pts[i].ts), 0L);
+    int x = SPK_X1 - (int)((long)(SPK_X1 - SPK_X0) * age / SPARK_SPAN);
+    int y = SPK_MID - (pts[i].mg - mid) * SPK_HALF / half;
+    uint16_t c = sparkColor(pts[i].mg, stale, 100);
+    if (px >= 0 && x - px < 40) {  // no line across a gap of ~30+ minutes
+      tft.drawLine(px, py, x, y, c);
+      tft.drawLine(px, py + 1, x, y + 1, c);
+      tft.drawLine(px, py - 1, x, y - 1, c);
+    }
+    px = x; py = y;
+  }
+  tft.fillCircle(px, py, 4, sparkColor(pts[n - 1].mg, stale, 100));
+  return true;
+}
+
 void drawValue() {
-  tft.fillRect(0, 30, 240, 160, BLACK);
+  tft.fillRect(0, 30, 240, 167, BLACK);
   bool stale = ageMinutes() > STALE_MIN;
+  bool sparkShown = (cfg.below == 1 || (cfg.below == 2 && altSpark)) && drawSpark(stale);
   uint16_t col = (cur.mgdl < 0 || stale) ? C(100, 100, 100) : valueColor(cur.mgdl);
   String s = cur.mgdl < 0 ? String("---") : fmtValue(cur.mgdl);
   tft.setFont(&FreeSansBold24pt7b);
@@ -418,7 +507,7 @@ void drawValue() {
   tft.setCursor(120 - (int)w / 2 - x1, 38 - y1);
   tft.print(s);
   tft.setTextSize(1);
-  if (cur.mgdl < 0) return;
+  if (cur.mgdl < 0 || sparkShown) return;
   int d;
   if (!stale && deltaMg(d)) {
     drawArrow(78, 152, cur.trend, col);
@@ -432,7 +521,7 @@ void drawValue() {
 
 void drawFooter() {
   // age line
-  tft.fillRect(4, 192, 232, 44, BLACK);
+  tft.fillRect(4, 197, 232, 39, BLACK);
   tft.setFont(&FreeSans12pt7b);
   tft.setTextSize(1);
   int age = ageMinutes();
@@ -543,8 +632,9 @@ time_t parseLluTime(const char *s) {
   return (time_t)(daysFromCivil(y, mo, d) * 86400LL + h * 3600 + mi * 60 + se);
 }
 
-// One HTTPS request. Returns HTTP status (or <0 on transport/JSON error); parsed JSON in `out`.
-int lluRequest(bool post, const String &path, const String &body, JsonDocument &out, JsonDocument &filter) {
+// One HTTPS request. Returns HTTP status (or <0 on transport/parse error). `parse`
+// reads the response body straight off the stream and returns false on a bad body.
+int lluHttp(bool post, const String &path, const String &body, std::function<bool(Stream &)> parse) {
   BearSSL::WiFiClientSecure client;
   client.setInsecure();  // see README: certificate is not validated
   client.setBufferSizes(RX_BUF, 1024);
@@ -567,8 +657,7 @@ int lluRequest(bool post, const String &path, const String &body, JsonDocument &
     // Parse while reading instead of buffering the whole (multi-KB) response in a
     // String: on this chip a large String could fail to grow and arrive truncated.
     lastFetchMaxBlock = ESP.getMaxFreeBlockSize();
-    DeserializationError e = deserializeJson(out, http.getStream(), DeserializationOption::Filter(filter));
-    if (e) { lastErr = String("JSON: ") + e.c_str() + " (HTTP " + code + ")"; if (code == 200) code = -2; }
+    if (!parse(http.getStream()) && code == 200) code = -2;
   } else {
     char eb[96] = "";
     client.getLastSSLError(eb, sizeof eb);
@@ -576,6 +665,60 @@ int lluRequest(bool post, const String &path, const String &body, JsonDocument &
   }
   http.end();
   return code;
+}
+
+int lluRequest(bool post, const String &path, const String &body, JsonDocument &out, JsonDocument &filter) {
+  return lluHttp(post, path, body, [&](Stream &st) {
+    DeserializationError e = deserializeJson(out, st, DeserializationOption::Filter(filter));
+    if (e) { lastErr = String("JSON: ") + e.c_str(); return false; }
+    return true;
+  });
+}
+
+// Backfill the sparkline from LibreLinkUp's ~12 h graph. The response is large, so
+// it is scanned a few bytes at a time for the two fields needed, never stored whole.
+bool lluGraph() {
+  if (patientId.isEmpty() || !timeValid()) return false;
+  time_t cutoff = time(nullptr) - SPARK_SPAN - 600;
+  int added = 0, seen = 0;
+  int code = lluHttp(false, "/llu/connections/" + patientId + "/graph", "", [&](Stream &st) {
+    st.setTimeout(5000);
+    static const char KV[] = "\"ValueInMgPerDl\":";
+    static const char KT[] = "\"FactoryTimestamp\":\"";
+    const uint8_t LV = sizeof KV - 1, LT = sizeof KT - 1;
+    uint8_t mv = 0, mt = 0;          // how much of each key matches so far
+    int val = -1; time_t ts = 0;
+    char tbuf[28]; uint8_t tn = 0;
+    enum { SCAN, NUM, TIME } mode = SCAN;
+    char buf[64];
+    size_t n;
+    while ((n = st.readBytes(buf, sizeof buf)) > 0) {
+      for (size_t i = 0; i < n; i++) {
+        char c = buf[i];
+        if (mode == NUM) {
+          if (c >= '0' && c <= '9') { val = (val < 0 ? 0 : val * 10) + (c - '0'); continue; }
+          mode = SCAN;
+        } else if (mode == TIME) {
+          if (c != '"' && tn < sizeof tbuf - 1) { tbuf[tn++] = c; continue; }
+          tbuf[tn] = 0; ts = parseLluTime(tbuf); mode = SCAN; continue;
+        }
+        if (c == '}' || c == '{') {
+          if (val > 0 && ts) { seen++; if (ts > cutoff) { sparkAdd(ts, val); added++; } }
+          val = -1; ts = 0;
+        }
+        mv = (c == KV[mv]) ? mv + 1 : (c == KV[0] ? 1 : 0);
+        mt = (c == KT[mt]) ? mt + 1 : (c == KT[0] ? 1 : 0);
+        if (mv == LV) { mode = NUM; val = -1; mv = 0; }
+        if (mt == LT) { mode = TIME; tn = 0; mt = 0; }
+      }
+      yield();
+    }
+    return true;
+  });
+  if (code != 200) { if (lastErr.isEmpty()) lastErr = "HTTP " + String(code); return false; }
+  (void)added;
+  graphSeen = seen;
+  return true;  // nothing in the last 3 h is fine: live readings fill it from here
 }
 
 String sha256hex(const String &s) {
@@ -650,6 +793,7 @@ bool lluFetch() {
   f["data"][0]["glucoseMeasurement"]["Value"] = true;
   f["data"][0]["glucoseMeasurement"]["TrendArrow"] = true;
   f["data"][0]["glucoseMeasurement"]["FactoryTimestamp"] = true;
+  f["data"][0]["patientId"] = true;
   JsonDocument out;
   int code = lluRequest(false, "/llu/connections", "", out, f);
   if (code == 401 || code == 403) {  // token rejected: log in again next round
@@ -676,8 +820,16 @@ bool lluFetch() {
   time_t t = parseLluTime(gm["FactoryTimestamp"] | "");
   if (t) cur.ts = t;
   histAdd(cur.ts, cur.mgdl);
+  sparkAdd(cur.ts, cur.mgdl);
+  patientId = (const char *)(arr[0]["patientId"] | "");
   statusMsg = "";
   lastErr = "";
+  if (!sparkFilled && sparkFillTries < 3) {
+    sparkFillTries++;
+    lastErr = "";
+    sparkFilled = lluGraph();
+    if (!sparkFilled) lastErr = "graph backfill failed: " + lastErr;
+  }
   return true;
 }
 
@@ -926,6 +1078,12 @@ void handleRoot() {
 
   // screen
   o << "<div class=card><h2>Screen</h2>";
+  {
+    static const char *const BL[] = {"Trend and change", "Sparkline (3 hours)", "Alternate every 10 s"};
+    String opt;
+    for (int i = 0; i < 3; i++) opt += "<option value=" + String(i) + (cfg.below == i ? " selected>" : ">") + BL[i];
+    o << row("Below the number", "", "<select name=below>" + opt + "</select>");
+  }
   o << row("Day brightness", "", rangeCtl("brtDay", cfg.brtDay));
   o << row("Night brightness", "", rangeCtl("brtNight", cfg.brtNight));
   o << row("Night colors", "Lower is closer to black", rangeCtl("nightColor", cfg.nightColor, 5));
@@ -994,6 +1152,7 @@ void handleSave() {
   cfg.mmol = server.arg("units") == "mmol";
   cfg.brtDay = constrain(server.arg("brtDay").toInt(), 1, 100);  // 0 would turn the screen off
   cfg.brtNight = constrain(server.arg("brtNight").toInt(), 1, 100);
+  if (server.hasArg("below")) cfg.below = constrain(server.arg("below").toInt(), 0, 2);
   if (server.hasArg("nightColor")) cfg.nightColor = constrain(server.arg("nightColor").toInt(), 5, 100);
   cfg.nightStart = constrain(server.arg("nightStart").toInt(), 0, 23);
   cfg.nightEnd = constrain(server.arg("nightEnd").toInt(), 0, 23);
@@ -1074,6 +1233,8 @@ void setupCommonRoutes(const char *mode) {
     d["polling_paused"] = holdActive();
     d["quick_power_cycles"] = fastBoots;
     d["crash_boots"] = crashBoots;
+    d["spark_points"] = sparkCount;
+    d["graph_points"] = graphSeen;
     d["alert"] = alertName(rawAlert());
     String s; serializeJson(d, s);
     server.send(200, "application/json", s);
@@ -1337,6 +1498,10 @@ void loop() {
   }
 
   updateNightColors();
+  static uint32_t lastAlt = 0;
+  if (cfg.below == 2 && cur.mgdl >= 0 && millis() - lastAlt > 10000) {
+    lastAlt = millis(); altSpark = !altSpark; drawValue();
+  }
   alertTick();
   applyBrightness();
   delay(5);

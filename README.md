@@ -41,6 +41,11 @@ HTML and CSS, captured at phone size.
 | <img src="docs/images/screen-mmol.png" width="240" alt="6.4 mmol/L, rising, +0.3"> | <img src="docs/images/screen-stale.png" width="240" alt="Grey 143, 23 min ago - STALE"> | <img src="docs/images/screen-setup.png" width="240" alt="Setup screen: join CGM-Setup"> |
 | Pick mg/dL or mmol/L on the settings page. | After 15 minutes with no reading the number turns grey and the screen says **STALE**. | On first boot, the screen tells you what to do next. |
 
+| Sparkline, in range | Sparkline, rising | Sparkline, urgent low |
+|:---:|:---:|:---:|
+| <img src="docs/images/screen-spark-in-range.png" width="240" alt="112 with a 3-hour sparkline, middle line 123"> | <img src="docs/images/screen-spark-rising.png" width="240" alt="196 with a rising sparkline"> | <img src="docs/images/screen-spark-urgent-low.png" width="240" alt="52 with a falling sparkline, red frame"> |
+| Under the number, show the last 3 hours instead of the trend and change. | The line takes the color of each range it passes through. | The dashed line marks the middle of the graph, labeled with its value. |
+
 ### The settings page
 
 Open `http://cgm-display.local` on any phone or computer on your WiFi. The reading
@@ -74,6 +79,7 @@ at the top updates live.
 - A big reading in color: urgent low, low, in range, high and very high
 - The trend arrow from LibreLinkUp, plus how much the reading changed in about 5 minutes
 - How old the reading is, and a clock
+- **Below the number**, pick the trend arrow and change, a 3-hour sparkline, or both alternating every 10 seconds. After a restart, the sparkline fills in at once from LibreLinkUp's recent history.
 - mg/dL or mmol/L
 - Separate day and night brightness, each 1–100%, with night hours you choose. The lowest setting is 1%, so the screen never turns off by accident.
 - **Night colors:** at night every color is drawn closer to black (5–100%, default 40%), so you can leave it on all night. The urgent-low frame stays full bright.
