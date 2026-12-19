@@ -78,7 +78,8 @@ at the top updates live.
 **On the screen**
 - A big reading in color: urgent low, low, in range, high and very high
 - The trend arrow from LibreLinkUp, plus how much the reading changed in about 5 minutes
-- How old the reading is, and a clock
+- How old the reading is (minutes, then hours, then days), and a clock
+- **Time zone:** Automatic, a list of common zones in plain words, or a UTC offset with a daylight saving rule. Daylight saving time always switches by itself.
 - **Below the number**, pick the trend arrow and change, a 3-hour sparkline, or both alternating every 10 seconds. After a restart, the sparkline fills in at once from LibreLinkUp's recent history.
 - mg/dL or mmol/L
 - Separate day and night brightness, each 1–100%, with night hours you choose. The lowest setting is 1%, so the screen never turns off by accident.
@@ -264,6 +265,7 @@ To redraw the screen images in this README after changing the screen layout, run
   flash memory.
 - `/update` has no password, so anyone on your network can install firmware on the
   device. Keep it on a network you trust.
+- With the time zone set to **Automatic**, the display asks ip-api.com for its time zone at startup and every 6 hours. That service sees your network's public IP address. Pick a zone from the list to turn this off.
 - The LibreLinkUp API is unofficial and rate limited. Keep **Check every** at 60
   seconds or more.
 
