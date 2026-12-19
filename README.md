@@ -204,6 +204,24 @@ the display can reach your saved WiFi, it is also available at its usual address
 
 ---
 
+## More than one display
+
+Install the same firmware on each display. There's nothing to configure:
+
+1. The first display you set up with a LibreLinkUp account becomes the **leader**. It
+   is `cgm-display.local` and the only one that logs in to LibreLinkUp.
+2. Every display that starts later finds the leader on your WiFi by itself. It becomes
+   a **follower**, takes a unique name such as `cgm-display-1a2b3c.local` (shown on its
+   screen at startup), and reads from the leader every 30 seconds. A follower needs only
+   WiFi; you don't enter a Libre account.
+3. Ranges, alerts, snooze, brightness and night hours are set separately on each
+   display, so the bedroom one can be dim while the kitchen one stays bright.
+
+If the leader is unplugged, followers keep the last reading on screen, marked stale,
+and look for the leader again every 5 minutes. After 30 minutes without data, a
+follower restarts. If it has its own LibreLinkUp account, it then takes over as the
+leader.
+
 ## JSON API
 
 `GET /api/glucose` (CORS is enabled)
@@ -225,7 +243,9 @@ the display can reach your saved WiFi, it is also available at its usual address
 | `range` | `ulow` · `low` · `in` · `high` · `vhigh` |
 | `alert` | `none` · `urgent_low` · `low` · `high` · `stale` |
 
-`GET /info` returns the version, build, mode, uptime, free memory, WiFi signal strength,
+`GET /api/history` returns the sparkline points as `{"points":[[timestamp, mgdl], ...]}`.
+
+`GET /info` returns the role (leader, follower or standalone), the version, build, mode, uptime, free memory, WiFi signal strength,
 reset reason and update space.
 
 <details>

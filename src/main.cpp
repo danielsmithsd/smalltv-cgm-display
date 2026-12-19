@@ -40,7 +40,7 @@
 #define RX_BUF 8192
 #endif
 
-#define FW_VERSION "3.6.1"
+#define FW_VERSION "3.7.0"
 #ifndef FW_BUILD
 #define FW_BUILD __DATE__ " " __TIME__  // build.sh passes a unique stamp instead
 #endif
@@ -286,6 +286,15 @@ bool sparkFilled = false;      // history backfilled from LibreLinkUp's graph
 uint8_t sparkFillTries = 0;
 int graphSeen = -1;            // readings found in the last graph response (diagnostics)
 String patientId;
+
+// Leader/follower: the display that logs in to LibreLinkUp advertises "_cgmleader._tcp"
+// and is cgm-display.local. Others find it at boot, take a unique name and read
+// /api/glucose from it over plain HTTP.
+String myName = HOSTNAME;
+bool follower = false, leaderAdvertised = false, historyPulled = false;
+IPAddress leaderIp;
+String leaderName;
+uint32_t lastDiscover = 0;
 
 Hist &sparkAt(uint8_t i) { return spark[(sparkHead + SPARK_N - sparkCount + i) % SPARK_N]; }  // 0 = oldest
 
@@ -887,6 +896,7 @@ String glucoseJson() {
   d["range"] = rangeName(cur.mgdl);
   d["units"] = unitLabel();
   d["status"] = statusMsg.length() ? statusMsg : String("OK");
+  d["role"] = follower ? "follower" : "leader";
   if (lastErr.length()) d["error"] = lastErr;
   d["alert"] = alertName(rawAlert());
   d["snoozed"] = snoozeActive();
@@ -1165,7 +1175,7 @@ void handleRoot() {
   PageOut o;
   o.begin();
   o.P(PAGE_HEAD);
-  o << "<h1>CGM Display <small>" HOSTNAME ".local</small></h1>";
+  o << "<h1>CGM Display <small>" + myName + ".local</small></h1>";
 
   // live reading
   o << "<div class=card><div class=now><div id=v class=val></div><div id=u class=unit></div><div id=a class=arrow></div></div>"
@@ -1218,6 +1228,9 @@ void handleRoot() {
   o << "</div>";
 
   // account
+  if (follower)
+    o << "<div class=card><h2>Readings</h2><p>Following <b>" + esc(leaderName.length() ? leaderName : String("cgm-display")) + "</b> (" +
+         leaderIp.toString() + "). It logs in to LibreLinkUp; this display reads from it every 30 s, so the account below is not used.</p></div>";
   o << "<div class=card><h2>LibreLinkUp account</h2><div class=stack>"
        "<label>Follower account email</label><input type=email name=email autocomplete=username value='" + esc(cfg.email) + "'>"
        "<label>Password</label><input type=password name=pass autocomplete=current-password placeholder='" +
@@ -1352,6 +1365,9 @@ void setupCommonRoutes(const char *mode) {
     d["ota_space"] = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;  // largest image /update accepts
     d["rssi"] = WiFi.RSSI();
     d["tz"] = tzActive;
+    d["name"] = myName;
+    d["role"] = follower ? "follower" : (leaderAdvertised ? "leader" : "standalone");
+    if (follower) d["leader"] = leaderIp.toString();
     d["ip"] = WiFi.localIP().toString();
     d["reset_reason"] = ESP.getResetReason();
     d["units"] = unitLabel();
@@ -1367,9 +1383,112 @@ void setupCommonRoutes(const char *mode) {
   });
 }
 
+bool hasAccount() { return cfg.email.length() && cfg.pass.length(); }
+
+// Look for a leader display. Needs mDNS running. Fills leaderIp/leaderName.
+bool findLeader() {
+  lastDiscover = millis();
+  for (int tries = 0; tries < 3; tries++) {
+    uint32_t n = MDNS.queryService("cgmleader", "tcp");
+    for (uint32_t i = 0; i < n; i++) {
+      IPAddress ip = MDNS.answerIP(i);
+      if (ip.isSet() && ip != WiFi.localIP()) {
+        leaderIp = ip;
+        leaderName = MDNS.answerHostname(i);
+        MDNS.removeQuery();
+        return true;
+      }
+    }
+    MDNS.removeQuery();
+  }
+  return false;
+}
+
+// At boot: start under a unique name, look for a leader, and only take the
+// plain cgm-display name if there is none.
 void startMdns() {
   if (mdnsUp || WiFi.status() != WL_CONNECTED) return;
-  if (MDNS.begin(HOSTNAME)) { MDNS.addService("http", "tcp", 80); mdnsUp = true; }
+  if (runMode == "normal" && !follower && myName == HOSTNAME && !leaderAdvertised && !lastDiscover) {
+    char uniq[32];
+    snprintf(uniq, sizeof uniq, "%s-%06x", HOSTNAME, (unsigned)(ESP.getChipId() & 0xFFFFFF));
+    if (!MDNS.begin(uniq)) return;
+    MDNS.addService("http", "tcp", 80);
+    mdnsUp = true;
+    if (findLeader()) { follower = true; myName = uniq; return; }
+    MDNS.setHostname(HOSTNAME);
+    myName = HOSTNAME;
+    return;
+  }
+  if (MDNS.begin(myName.c_str())) {
+    MDNS.addService("http", "tcp", 80);
+    mdnsUp = true;
+    leaderAdvertised = false;
+  }
+}
+
+// Advertise as leader once this display reads LibreLinkUp itself.
+void leaderService() {
+  if (mdnsUp && !follower && !leaderAdvertised && hasAccount() && myName == HOSTNAME) {
+    MDNS.addService("cgmleader", "tcp", 80);
+    leaderAdvertised = true;
+  }
+}
+
+// One plain-HTTP GET to the leader, body parsed by `parse`.
+bool leaderGet(const char *path, std::function<bool(Stream &)> parse) {
+  WiFiClient client;
+  HTTPClient http;
+  http.setTimeout(5000);
+  http.useHTTP10(true);
+  if (!http.begin(client, "http://" + leaderIp.toString() + path)) return false;
+  int code = http.GET();
+  bool ok = code == 200 && parse(http.getStream());
+  if (code != 200) lastErr = "leader HTTP " + String(code);
+  http.end();
+  return ok;
+}
+
+bool followerFetch() {
+  failFatal = false;
+  JsonDocument f;
+  f["mgdl"] = true; f["trend"] = true; f["timestamp"] = true; f["status"] = true;
+  JsonDocument d;
+  bool ok = leaderGet("/api/glucose", [&](Stream &st) {
+    return !deserializeJson(d, st, DeserializationOption::Filter(f));
+  });
+  if (!ok) { statusMsg = "Leader not reachable"; return false; }
+  int v = d["mgdl"] | -1;
+  if (v <= 0) { statusMsg = "Leader: " + String((const char *)(d["status"] | "no reading")); return false; }
+  cur.mgdl = v;
+  cur.trend = d["trend"] | 0;
+  time_t t = (time_t)(d["timestamp"] | 0L);
+  if (t) cur.ts = t;
+  histAdd(cur.ts, cur.mgdl);
+  sparkAdd(cur.ts, cur.mgdl);
+  statusMsg = ""; lastErr = "";
+  if (!historyPulled) {
+    // {"points":[[ts,mg],...]}
+    historyPulled = leaderGet("/api/history", [&](Stream &st) {
+      JsonDocument h;
+      if (deserializeJson(h, st)) return false;
+      for (JsonArray pt : h["points"].as<JsonArray>()) sparkAdd((time_t)(pt[0] | 0L), pt[1] | 0);
+      return true;
+    });
+  }
+  return true;
+}
+
+bool fetchData() { return follower ? followerFetch() : lluFetch(); }
+
+void handleApiHistory() {
+  server.sendHeader("Access-Control-Allow-Origin", "*");
+  String s = "{\"points\":[";
+  for (uint8_t i = 0; i < sparkCount; i++) {
+    if (i) s += ',';
+    s += "[" + String((long)sparkAt(i).ts) + "," + String(sparkAt(i).mg) + "]";
+  }
+  s += "]}";
+  server.send(200, "application/json", s);
 }
 
 // ---------------------------------------------------------------- WiFi / modes
@@ -1555,6 +1674,7 @@ void setup() {
   server.on("/save", HTTP_POST, handleSave);
   server.on("/snooze", HTTP_POST, handleSnooze);
   server.on("/api/glucose", handleApiGlucose);
+  server.on("/api/history", handleApiHistory);
   server.on("/reboot", []() { server.send(200, "text/plain", "Rebooting..."); delay(200); ESP.restart(); });
   server.on("/forgetwifi", []() {
     server.send(200, "text/plain", "WiFi cleared. Rebooting into setup mode...");
@@ -1564,10 +1684,13 @@ void setup() {
     ESP.restart();
   });
   server.begin();
+  splash("Connected", WiFi.localIP().toString(), "Looking for other displays...");
   startMdns();
 
   String ip = WiFi.localIP().toString();
-  if (cfg.email.isEmpty()) {
+  if (follower) {
+    splash("Following " + (leaderName.length() ? leaderName : String("cgm-display")), "This display: " + myName, ip);
+  } else if (cfg.email.isEmpty()) {
     splash("Open in a browser:", "http://" + ip, "to add Libre account");
   } else {
     splash("Connected", ip, "Loading glucose...");
@@ -1590,7 +1713,13 @@ void loop() {
     wifiDownSince = 0;
   }
 
-  if (cfg.email.isEmpty() || cfg.pass.isEmpty()) {
+  leaderService();
+  // Follower without data for a while: the leader may have a new address.
+  if (follower && now - lastOkMs > 120000UL && now - lastDiscover > 300000UL && mdnsUp) {
+    IPAddress was = leaderIp;
+    if (findLeader() && leaderIp != was) nextPoll = 0;
+  }
+  if (!follower && !hasAccount()) {
     if (now - lastUi > 5000) {
       lastUi = now;
       splash("Open in a browser:", "http://" + WiFi.localIP().toString(), "to add Libre account");
@@ -1604,10 +1733,10 @@ void loop() {
   if (!timeShown && timeValid()) { timeShown = true; drawAll(); lastUi = now; }
 
   if (!holdActive() && (int32_t)(now - nextPoll) >= 0 && WiFi.status() == WL_CONNECTED) {
-    bool ok = lluFetch();
+    bool ok = fetchData();
     if (ok) lastOkMs = millis();
     failures = ok ? 0 : failures + 1;
-    uint32_t wait = ok ? cfg.interval * 1000UL : min(30000UL * (uint32_t)failures, 300000UL);
+    uint32_t wait = ok ? (follower ? 30000UL : cfg.interval * 1000UL) : min(30000UL * (uint32_t)failures, 300000UL);
     nextPoll = millis() + wait;
     drawAll();
     lastUi = millis();
