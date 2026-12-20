@@ -111,7 +111,7 @@ at the top updates live.
 You need a **GeekMagic SmallTV-Ultra**, the model with an ESP8266 / ESP-12F module and
 an ST7789 240×240 screen. The ESP32-based "Pro" model won't work.
 
-**Where to buy:** [GeekMagic SmallTV on Amazon](https://www.amazon.com/dp/B0FCX4JRPC?tag=openclosure-20).
+**Where to buy:** [GeekMagic SmallTV on Amazon](https://link.amazon/B088ffPgE).
 Make sure you pick the **Ultra** model: listings often offer the ESP32 "Pro" alongside it.
 <sub>As an Amazon Associate I earn from qualifying purchases.</sub>
 
@@ -164,16 +164,16 @@ RST pin to GND, then connect its TX to TX and RX to RX.
 **What you need**
 
 - **A 3.3 V USB-to-serial adapter.** A CP2102 adapter like
-  [this one on Amazon](https://www.amazon.com/dp/B0GWDS3VR2?tag=openclosure-20) works.
+  [this one on Amazon](https://link.amazon/B0iY6bF81) works.
   If yours has a 3.3 V / 5 V jumper or switch, set it to **3.3 V**: 5 V on the TX line
   can damage the ESP8266.
 - **Female-to-female jumper wires** (Dupont), 4 of them, from the adapter's pins.
-  [This set on Amazon](https://www.amazon.com/dp/B01EV70C78?tag=openclosure-20) includes them.
+  [This set on Amazon](https://link.amazon/B0iG32957) includes them.
 - **A way to hold the wires on the module's edge pads:** small
-  [test-hook clips](https://www.amazon.com/dp/B08M5GNY47?tag=openclosure-20), or a soldering iron and thin wire. Clips are enough for a
+  [test-hook clips](https://link.amazon/B0hVvkTP2), or a soldering iron and thin wire. Clips are enough for a
   one-time flash.
 - **A small screwdriver or plastic pry tool** to open the case.
-- **A [USB-C-to-USB-A adapter](https://www.amazon.com/dp/B098XSKR7W?tag=openclosure-20)** if your computer has only USB-C and the serial
+- **A [USB-C-to-USB-A adapter](https://link.amazon/B0dP4kbHf)** if your computer has only USB-C and the serial
   adapter has a USB-A plug.
 
 You don't need a breadboard. Power the display from its own USB cable, never from the
