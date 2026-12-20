@@ -111,6 +111,10 @@ at the top updates live.
 You need a **GeekMagic SmallTV-Ultra**, the model with an ESP8266 / ESP-12F module and
 an ST7789 240×240 screen. The ESP32-based "Pro" model won't work.
 
+**Where to buy:** [GeekMagic SmallTV on Amazon](https://www.amazon.com/dp/B0FCX4JRPC?tag=openclosure-20).
+Make sure you pick the **Ultra** model: listings often offer the ESP32 "Pro" alongside it.
+<sub>As an Amazon Associate I earn from qualifying purchases.</sub>
+
 > [!NOTE]
 > The USB-C port only supplies power; there is no USB data connection. Updates go over
 > WiFi. A serial cable is needed only as a last resort (see below).
