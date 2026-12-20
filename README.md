@@ -164,7 +164,7 @@ RST pin to GND, then connect its TX to TX and RX to RX.
 **What you need**
 
 - **A 3.3 V USB-to-serial adapter.** A CP2102 adapter like
-  [this one on Amazon](https://link.amazon/B0iY6bF81) works.
+  [this one on Amazon](https://link.amazon/B05gIIh6Z) works.
   If yours has a 3.3 V / 5 V jumper or switch, set it to **3.3 V**: 5 V on the TX line
   can damage the ESP8266.
 - **Female-to-female jumper wires** (Dupont), 4 of them, from the adapter's pins.
