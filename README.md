@@ -161,8 +161,22 @@ Open the case and wire any **3.3 V** USB-to-serial adapter to the edge pads of t
 ESP-12F module. An ESP8266 dev board such as a NodeMCU or Wemos also works: tie its
 RST pin to GND, then connect its TX to TX and RX to RX.
 
-A CP2102 adapter like [this one on Amazon](https://www.amazon.com/dp/B0GWDS3VR2?tag=openclosure-20)
-works: its TX and RX run at 3.3 V. Don't power the display from the adapter's 3.3 V or 5 V pin.
+**What you need**
+
+- **A 3.3 V USB-to-serial adapter.** A CP2102 adapter like
+  [this one on Amazon](https://www.amazon.com/dp/B0GWDS3VR2?tag=openclosure-20) works.
+  If yours has a 3.3 V / 5 V jumper or switch, set it to **3.3 V**: 5 V on the TX line
+  can damage the ESP8266.
+- **Female-to-female jumper wires** (Dupont), 4 of them, from the adapter's pins.
+- **A way to hold the wires on the module's edge pads:** small test-hook clips, or a
+  soldering iron and thin wire. Clips are enough for a one-time flash.
+- **A small screwdriver or plastic pry tool** to open the case.
+- **A USB-C-to-USB-A adapter** if your computer has only USB-C and the serial adapter has
+  a USB-A plug.
+
+You don't need a breadboard. Power the display from its own USB cable, never from the
+adapter's 3.3 V or 5 V pin: the adapter can't supply enough current for the WiFi.
+
 <sub>As an Amazon Associate I earn from qualifying purchases.</sub>
 
 | Adapter | ESP-12F pad |
