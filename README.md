@@ -161,6 +161,10 @@ Open the case and wire any **3.3 V** USB-to-serial adapter to the edge pads of t
 ESP-12F module. An ESP8266 dev board such as a NodeMCU or Wemos also works: tie its
 RST pin to GND, then connect its TX to TX and RX to RX.
 
+A CP2102 adapter like [this one on Amazon](https://www.amazon.com/dp/B0GWDS3VR2?tag=openclosure-20)
+works: its TX and RX run at 3.3 V. Don't power the display from the adapter's 3.3 V or 5 V pin.
+<sub>As an Amazon Associate I earn from qualifying purchases.</sub>
+
 | Adapter | ESP-12F pad |
 |---|---|
 | TX | RXD |
